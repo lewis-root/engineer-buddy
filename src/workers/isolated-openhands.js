@@ -34,9 +34,9 @@ export function inspectIsolatedWorker({ python = process.env.OPENHANDS_SDK_PYTHO
   return { ...info, model: model.slice(7), baseUrl, key };
 }
 
-export async function runIsolatedOpenHands({ root, prompt, python, timeoutMs = 600000, signal, onEvent, approve, env = process.env }) {
+export async function runIsolatedOpenHands({ root, prompt, python, timeoutMs = 600000, signal, onEvent, approve, approvePromotion = approve, env = process.env }) {
   if (signal?.aborted) return { ok: false, reason: 'aborted' };
-  if (typeof approve !== 'function') return { ok: false, reason: 'isolated worker requires interactive action and promotion approval' };
+  if (typeof approve !== 'function' || typeof approvePromotion !== 'function') return { ok: false, reason: 'isolated worker requires interactive action and promotion approval' };
   let stage, proxy, socketDir;
   try {
     const info = inspectIsolatedWorker({ python, env });
@@ -60,7 +60,7 @@ export async function runIsolatedOpenHands({ root, prompt, python, timeoutMs = 6
     if (!result.ok || signal?.aborted) return { ...result, ok: false, reason: signal?.aborted ? 'aborted' : result.reason };
     const promotion = await stage.promote(async (preview) => {
       if (signal?.aborted) return false;
-      return (await approve([{ tool: 'promote_staged_file', action: { warning: 'Approve this complete file change into the real checkout. No verification has run yet.', ...preview } }], signal)) === true && !signal?.aborted;
+      return (await approvePromotion([{ tool: 'promote_staged_file', action: { warning: 'Approve this complete file change into the real checkout. No verification has run yet.', ...preview } }], signal)) === true && !signal?.aborted;
     });
     return promotion.ok ? { ...result, reason: `staged file promoted: ${promotion.path}; verification still required`, modelRequests: proxy.requestCount } : { ok: false, reason: promotion.reason, events: result.events };
   } catch (e) { return { ok: false, reason: `isolated worker failed: ${String(e.message || e).replaceAll(env.LLM_API_KEY || '\u0000', '[redacted]').slice(0, 400)}` }; }

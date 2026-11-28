@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { supervisorHeader, renderSupervisorEvent, supervisorResult, safeText } from '../src/terminal/supervisor-ui.js';
+import { supervisorHeader, renderSupervisorEvent, renderSupervisorStreamEvent, supervisorResult, safeText } from '../src/terminal/supervisor-ui.js';
 import { runVerifyAsync } from '../src/agent/supervised-run.js';
 import { supervise } from '../src/agent/supervisor.js';
 
@@ -49,4 +49,16 @@ test('result lists every ticket, real check outcomes, blockers and missing final
 test('final result does not treat ticket approval as final verification', () => {
   const text = supervisorResult({ complete: false, tickets: [{ id: '1', title: 'Work', status: 'approved', attempts: 1 }], finalVerification: { ok: false, exitCode: 1 }, finalReview: { decision: 'reject', reason: 'missing required tests' } });
   assert.match(text, /INCOMPLETE/); assert.match(text, /Verification failed/); assert.match(text, /missing required tests/);
+});
+
+
+test('typed approval outcomes supplement original progress without claiming execution', () => {
+  const event = (outcome, phase = 'action') => ({ schemaVersion: 1, type: 'approval.resolved', payload: { outcome, phase } });
+  assert.match(renderSupervisorStreamEvent(event('approved')), /Action permission granted.*execution not yet confirmed/);
+  assert.match(renderSupervisorStreamEvent(event('denied','promotion')), /Promotion permission denied/);
+  assert.match(renderSupervisorStreamEvent(event('cancelled')), /cancelled/);
+  assert.match(renderSupervisorStreamEvent(event('unavailable')), /could not be resolved/);
+  assert.equal(renderSupervisorStreamEvent(event('unknown')), '');
+  assert.equal(renderSupervisorStreamEvent({ schemaVersion: 1, type: 'approval.required', payload: {} }), '');
+  assert.equal(renderSupervisorStreamEvent({ schemaVersion: 2, type: 'approval.resolved', payload: { outcome: 'approved' } }), '');
 });

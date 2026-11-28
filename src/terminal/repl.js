@@ -66,7 +66,7 @@ import { discoverPlugins, installPlugin, removePlugin, setPluginEnabled, marketp
 import { truncate, debugLog } from '../util.js';
 import { runSupervisedTask } from '../agent/supervised-run.js';
 import { detectVerifyCmd } from '../agent/orchestrator.js';
-import { supervisorHeader, renderSupervisorEvent, supervisorResult } from './supervisor-ui.js';
+import { supervisorHeader, renderSupervisorEvent, renderSupervisorStreamEvent, supervisorResult } from './supervisor-ui.js';
 
 // Version always comes from package.json so the banner can never drift from the release.
 export const VERSION = createRequire(import.meta.url)('../../package.json').version;
@@ -1192,6 +1192,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
               rl.question('  Allow these actions? Type yes or no > ', (answer) => finishApproval(String(answer).trim().toLowerCase() === 'yes'));
             }),
             onEvent: (ev) => { const text = renderSupervisorEvent(ev, { columns: process.stdout.columns || 85 }); if (text) say(text); },
+            onStreamEvent: (ev) => { const text = renderSupervisorStreamEvent(ev); if (text) say(text); },
           });
           say(supervisorResult(result, { columns: process.stdout.columns || 85 }));
         } catch (e) { say(`\n  ${c.red('✗ Supervisor stopped:')} ${String(e?.message || e).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 350)}\n`); }

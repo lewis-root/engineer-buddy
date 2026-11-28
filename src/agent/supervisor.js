@@ -2,6 +2,7 @@
 // testable without a provider or executing untrusted code. No model approval is
 // a security boundary; review and commands run at the operator's trust level.
 import { extractJson } from '../util.js';
+import { createSupervisorEventStream } from '../events/supervisor-stream.js';
 
 export async function modelPlan(router, task, { singleFilePerTicket = false } = {}) {
   const r = await router.chat([
@@ -33,7 +34,7 @@ export async function modelReview(router, { task, ticket, evidence, verify }) {
   return { decision: 'reject', reason: p.value.reason.slice(0, 1200) };
 }
 
-export async function supervise({ task, plan, work, verify, evidence, review, retries = 1, onEvent = () => {}, onState = () => {}, initialTickets = null, signal }) {
+async function superviseCore({ task, plan, work, verify, evidence, review, retries = 1, onEvent = () => {}, onInternalEvent = () => {}, onState = () => {}, initialTickets = null, signal }) {
   if (![plan, work, verify, evidence, review].every((f) => typeof f === 'function')) throw new Error('supervisor requires plan, work, verify, evidence, and review');
   const emit = (event) => { try { onEvent(event); } catch {} };
   if (signal?.aborted) return { complete: false, aborted: true, tickets: [], finalReview: null };
@@ -52,7 +53,7 @@ export async function supervise({ task, plan, work, verify, evidence, review, re
       checkpoint();
       emit({ type: 'assigned', id: ticket.id, title: ticket.title, attempt: ticket.attempts });
       let worker;
-      try { worker = await work({ task, ticket: { ...ticket }, feedback, signal, onEvent: emit }); }
+      try { worker = await work({ task, ticket: { ...ticket }, feedback, signal, onEvent: emit, onInternalEvent: (event) => { try { onInternalEvent(event); } catch {} } }); }
       catch (e) { worker = { ok: false, reason: String(e.message || e).slice(0, 500) }; }
       if (signal?.aborted) { ticket.status = 'blocked'; ticket.reason = 'aborted'; checkpoint(); break; }
       checkpoint();
@@ -95,4 +96,24 @@ export async function supervise({ task, plan, work, verify, evidence, review, re
     emit({ type: complete ? 'finalApproved' : 'finalBlocked', reason: finalReview?.reason || 'final review did not approve' });
   }
   return { complete, aborted: Boolean(signal?.aborted), tickets, finalReview, finalVerification };
+}
+
+// Preserve the legacy event callback while offering a separate metadata-only
+// typed stream. Subscriber errors must not change execution or permissions.
+export async function supervise(options) {
+  const { onStreamEvent, onEvent = () => {} } = options || {};
+  if (typeof onStreamEvent !== 'function') return superviseCore(options);
+  const stream = createSupervisorEventStream({ onEvent: onStreamEvent });
+  stream.start();
+  try {
+    const result = await superviseCore({ ...options, onInternalEvent: (event) => stream.publish(event), onEvent: (event) => {
+      stream.publish(event);
+      try { onEvent(event); } catch {}
+    } });
+    stream.finish(result.aborted ? 'cancelled' : result.complete ? 'completed' : 'incomplete');
+    return result;
+  } catch (e) {
+    stream.finish(options?.signal?.aborted ? 'cancelled' : 'error');
+    throw e;
+  }
 }

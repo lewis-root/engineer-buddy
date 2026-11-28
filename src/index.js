@@ -32,6 +32,7 @@ import { runAutonomous, detectVerifyCmd, planPrompt, focusPrompt, runVerify } fr
 import { appendEvent } from './eventslog.js';
 import { runSupervisedTask } from './agent/supervised-run.js';
 import { selectSupervisorCapabilities, discoverSupervisorCapabilities } from './agent/supervisor-capabilities.js';
+import { createBuiltinCapabilityRegistry, CAPABILITY_SCHEMA_VERSION } from './capabilities/registry.js';
 import { cmdUpdate } from './update.js';
 import { latestSession, findSession } from './session.js';
 import { importSession } from './session.js';
@@ -75,6 +76,8 @@ Local coding agent (Buddy Code — like Claude Code, in your terminal):
                                         --resume-in-progress resets interrupted items to pending;
                                         use only after the previous run has stopped.
   engineer-buddy supervise "task"       experimental OpenHands supervisor (see docs/openhands-supervisor.md)
+  engineer-buddy capabilities [--category NAME]
+                                        curated metadata only; not readiness or authorization
   engineer-buddy watch [--json]         watch the workspace (v0.60.0): coalesced change rows
                                         (path + kind — facts only, files are never read);
                                         --debounce ms / --max-events n tune the bounds; Ctrl+C stops
@@ -1621,6 +1624,16 @@ async function cmdSupervise(argv) {
   } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); }
 }
 
+function cmdCapabilities(argv) {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { category: { type: 'string' } } });
+  if (positionals.length) { console.error('Usage: buddy capabilities [--category NAME]'); return 2; }
+  let capabilities;
+  try { capabilities = createBuiltinCapabilityRegistry().list({ category: values.category }); }
+  catch (e) { console.error(`Cannot list capabilities: ${e.message}`); return 2; }
+  console.log(JSON.stringify({ schemaVersion: CAPABILITY_SCHEMA_VERSION, notice: 'Curated metadata only; availability and authorization are not evaluated.', capabilities }, null, 2));
+  return 0;
+}
+
 async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
   try {
@@ -1637,6 +1650,7 @@ async function main() {
     if (cmd === '-p' || cmd === '--prompt' || cmd === 'run') process.exit(await cmdChat(argv, { oneShot: true }));
     if (cmd === 'run-auto') process.exit(await cmdRunAuto(argv));
     if (cmd === 'supervise') process.exit(await cmdSupervise(argv));
+    if (cmd === 'capabilities') process.exit(cmdCapabilities(argv));
     if (cmd === 'watch') process.exit(await cmdWatch(argv));
     // Flags-first invocations (e.g. `buddy -c -p "task"`, `buddy -r name`, `buddy --safe -p "…"`)
     // used to fall through to usage() because argv[0] isn't a command word. Route the FULL

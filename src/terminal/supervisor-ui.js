@@ -63,6 +63,20 @@ export function renderSupervisorEvent(event, { columns = 85 } = {}) {
     default: return '';
   }
 }
+// The original TUI keeps its detailed legacy progress renderer. Typed events
+// supplement it only where there is no equivalent legacy display.
+export function renderSupervisorStreamEvent(event) {
+  if (event?.schemaVersion !== 1 || event.type !== 'approval.resolved') return '';
+  const outcome = event.payload?.outcome;
+  const subject = event.payload?.phase === 'promotion' ? 'Promotion permission' : 'Action permission';
+  switch (outcome) {
+    case 'approved': return `    ${c.green('✓')} ${subject} granted ${c.dim('· execution not yet confirmed')}`;
+    case 'denied': return `    ${c.yellow('✗')} ${subject} denied`;
+    case 'cancelled': return `    ${c.yellow('!')} ${subject} cancelled`;
+    case 'unavailable': return `    ${c.yellow('!')} ${subject} could not be resolved`;
+    default: return '';
+  }
+}
 export function supervisorResult(result, { columns = 85 } = {}) {
   const tickets = Array.isArray(result.tickets) ? result.tickets : [];
   const approved = tickets.filter((t) => t.status === 'approved').length;
