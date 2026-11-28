@@ -46,6 +46,9 @@ async function superviseCore({ task, plan, work, verify, evidence, review, retri
   const limit = Number.isInteger(retries) ? Math.min(3, Math.max(0, retries)) : 1;
   for (const ticket of tickets) {
     if (signal?.aborted) break;
+    // An explicit resume preserves already approved work. Do not repeat worker
+    // actions; the overall result still requires fresh final verification.
+    if (initialTickets && ticket.status === 'approved') continue;
     if (ticket.depends_on.some((id) => !tickets.some((t) => t.id === id && t.status === 'approved'))) { ticket.status = 'blocked'; ticket.reason = 'dependency not approved'; checkpoint(); emit({ type: 'blocked', id: ticket.id, reason: ticket.reason }); continue; }
     let feedback = '';
     for (let n = 0; n <= limit && !signal?.aborted; n++) {

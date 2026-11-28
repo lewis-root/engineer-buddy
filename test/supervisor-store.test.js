@@ -38,3 +38,28 @@ test('supervisor persists a blocked ticket and resumes it without replanning', a
  const second=await supervise({task:'x',initialTickets:s.saved.tickets,plan:async()=>{planned=true;return [];},work:async()=>({ok:true}),verify:async()=>({ok:true}),evidence:async()=>({}),review:async()=>({decision:'approve',reason:'ok'}),onState:t=>s.save(t)});
  assert.equal(second.complete,true); assert.equal(second.tickets[0].attempts,2); assert.equal(planned,false); s.close();
 });
+
+test('resume preserves approved tickets, runs only unfinished work, and rechecks the whole task', async () => {
+ const { supervise }=await import('../src/agent/supervisor.js');
+ const root=repo(),opts={task:'resume mixed',verifyCmd:'verify'};let store=openSupervisorStore(root,opts);
+ const tickets=[{id:'1',title:'First',acceptance:'one',depends_on:[],status:'approved',attempts:1,reason:'approved'},
+  {id:'2',title:'Second',acceptance:'two',depends_on:['1'],status:'blocked',attempts:1,reason:'stopped'}];
+ store.save(tickets);store.close();store=openSupervisorStore(root,{...opts,resume:true});
+ const work=[],checks=[],reviews=[],events=[];
+ try {
+  const result=await supervise({task:opts.task,initialTickets:store.saved.tickets,plan:async()=>{throw new Error('must not replan');},
+   work:async({ticket})=>{work.push(ticket.id);return {ok:true};},verify:async({ticket})=>{checks.push(ticket?.id||'final');return {ok:true};},
+   evidence:async()=>({}),review:async({ticket})=>{reviews.push(ticket.id);return {decision:'approve',reason:'ok'};},onState:t=>store.save(t),onStreamEvent:e=>events.push(e)});
+  assert.equal(result.complete,true);assert.deepEqual(work,['2']);assert.deepEqual(checks,['2','final']);assert.deepEqual(reviews,['2','final']);
+  assert.equal(result.tickets[0].attempts,1);assert.equal(result.tickets[1].attempts,2);
+  assert.deepEqual(events.filter(e=>e.type==='step.started').map(e=>e.payload.ticketId),['2']);
+ } finally {store.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('resume with every ticket approved still requires new final verification', async () => {
+ const { supervise }=await import('../src/agent/supervisor.js');
+ const tickets=[{id:'1',title:'Work',acceptance:'done',depends_on:[],status:'approved',attempts:1}];let work=false,review=false,checks=0;
+ const result=await supervise({task:'x',initialTickets:tickets,plan:async()=>[],work:async()=>{work=true;return {ok:true};},
+  verify:async()=>{checks++;return {ok:false};},evidence:async()=>({}),review:async()=>{review=true;return {decision:'approve',reason:'ok'};}});
+ assert.equal(work,false);assert.equal(checks,1);assert.equal(review,false);assert.equal(result.complete,false);assert.equal(result.finalVerification.ok,false);
+});
