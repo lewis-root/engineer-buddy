@@ -181,7 +181,7 @@ export function detectTestCommand(repo) {
 async function verifyPhase({ repoDir, testCmd, router, repo, editor, maxRepairs = 2, logFn = log }) {
   const attempts = [];
   if (!testCmd) {
-    return { verified: true, skipped: true, attempts, note: 'no test command detected — manual verification required' };
+    return { verified: false, skipped: true, attempts, note: 'no test command detected — manual verification required' };
   }
   for (let i = 0; i <= maxRepairs; i++) {
     logFn(`verify: running "${testCmd}" (attempt ${i + 1})`);
@@ -261,6 +261,7 @@ export async function runIssueFix({ repoSlug, issue: issueNumber, github, router
 
   if (!repoDir) throw new Error('issue fix requires a local checkout (--repo-dir)');
   const git = new GitWorktree(repoDir.root, cfg.write.commitIdentity || {});
+  if (!(await git.isClean())) throw new Error('issue fix requires a clean worktree; commit or stash existing changes first');
 
   // 1. Fetch the issue -----------------------------------------------------
   const issue = await github.getIssue(issueNumber);
@@ -310,13 +311,15 @@ export async function runIssueFix({ repoSlug, issue: issueNumber, github, router
   logFn(`edited: ${ledger.filesChanged.join(', ')}`);
 
   // 5. Verify ----------------------------------------------------------------
-  const testCmd = diag.tests_to_run?.find((t) => typeof t === 'string' && t.trim()) || detectTestCommand(repoDir);
+  // Never execute model-selected shell commands. Only a test entry point
+  // determined from project configuration can run; it is still arbitrary
+  // project code and requires an isolated, trusted execution environment.
+  const testCmd = detectTestCommand(repoDir);
   logFn(`phase: verify (${testCmd || 'no test command'})`);
   const verify = await verifyPhase({ repoDir, testCmd, router, repo: repoDir, editor, maxRepairs: cfg.write.maxRepairLoops, logFn });
   logFn(`verify: ${verify.verified ? 'PASSED' : 'FAILED'}${verify.skipped ? ' (skipped)' : ''} — ${verify.note}`);
 
   if (!verify.verified && cfg.write.requireTestsPass) {
-    await git.resetHard();
     const body = [
       `## ⚠️ Engineer Buddy attempted #${issue.number} — aborted before PR`,
       '',
@@ -324,7 +327,7 @@ export async function runIssueFix({ repoSlug, issue: issueNumber, github, router
       '',
       ...verify.attempts.map((a) => `- ${a.ok ? '✅' : '❌'} \`${a.command}\``),
       '',
-      'Per safety policy (tests must pass), the changes were **discarded** and nothing was pushed. My diagnosis for whoever picks this up:',
+      'Per safety policy (tests must pass), no PR was created and nothing was pushed. Candidate changes remain in the local checkout for inspection; no automatic reset or clean was run. My diagnosis for whoever picks this up:',
       '',
       `> ${truncate(String(diag.root_cause || ''), 700)}`,
       '',
@@ -332,7 +335,7 @@ export async function runIssueFix({ repoSlug, issue: issueNumber, github, router
       `*🧠 \`${meta.model}\` via \`${meta.gateway}\` · $0.00 keyless · Engineer Buddy v0.2*`,
     ].join('\n');
     if (!dryRun) await github.createComment(issueNumber, body);
-    return { skipped: false, outcome: 'verification-failed-discarded', diagnosis: diag, verify, meta };
+    return { skipped: false, outcome: 'verification-failed-preserved', diagnosis: diag, verify, meta };
   }
 
   // 6. Ship ----------------------------------------------------------------
@@ -356,7 +359,7 @@ export async function runIssueFix({ repoSlug, issue: issueNumber, github, router
     `Files: ${ledger.filesChanged.join(', ')}`,
     `Authored-by: Engineer Buddy (keyless AI) — human review required`,
   ].join('\n');
-  const commit = await git.commitAll(commitMsg);
+  const commit = await git.commitFiles(ledger.filesChanged, commitMsg);
   logFn(`committed: ${commit}`);
   await git.push(branch, { token: github.token || process.env.GITHUB_TOKEN || process.env.BUDDY_GITHUB_TOKEN, repo: repoSlug });
 

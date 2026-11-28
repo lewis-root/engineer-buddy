@@ -52,6 +52,7 @@ function tmpGitRepo() {
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'app.js'), 'export const add = (a, b) => a + b;\n');
   fs.writeFileSync(path.join(dir, 'check.js'), 'process.exit(0);\n');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node check.js' } }));
   execFileSync('git', ['init', '-q'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 't@t'], { cwd: dir });
   execFileSync('git', ['config', 'user.name', 't'], { cwd: dir });
@@ -82,7 +83,8 @@ test('detectTestCommand: package.json script wins', () => {
   const repo = tmpGitRepo();
   fs.writeFileSync(path.join(repo.root, 'package.json'), JSON.stringify({ scripts: { test: 'node check.js' } }));
   assert.equal(detectTestCommand(repo), 'npm test');
-  assert.equal(detectTestCommand(tmpGitRepo()), null);
+  const empty = tmpGitRepo(); fs.rmSync(path.join(empty.root, 'package.json'));
+  assert.equal(detectTestCommand(empty), null);
 });
 
 test('issue fix: happy path (dry run) produces PR body with plan + verification', async () => {
@@ -112,7 +114,7 @@ test('issue fix: happy path (dry run) produces PR body with plan + verification'
   assert.equal(result.verify.verified, true);
   assert.ok(result.prBody.includes('Fixes #7'));
   assert.ok(result.prBody.includes('Root cause'));
-  assert.ok(result.prBody.includes('`node check.js`'));
+  assert.ok(result.prBody.includes('`npm test`'));
   assert.ok(result.prBody.includes('src/app.js'));
   assert.equal(github.calls.comments.length, 0); // dry run posts nothing
   // the file really changed on disk
@@ -122,6 +124,8 @@ test('issue fix: happy path (dry run) produces PR body with plan + verification'
 test('issue fix: failing tests → discard, comment, workspace restored', async () => {
   const repo = tmpGitRepo();
   fs.writeFileSync(path.join(repo.root, 'check.js'), 'console.error("boom: expected 4 got 3"); process.exit(1);\n');
+  execFileSync('git', ['add', 'check.js'], { cwd: repo.root });
+  execFileSync('git', ['commit', '-qm', 'fixture failure'], { cwd: repo.root });
   const github = fakeGithub();
   const router = scriptedRouter([
     PLAN,
@@ -142,14 +146,14 @@ test('issue fix: failing tests → discard, comment, workspace restored', async 
     logFn: () => {},
   });
 
-  assert.equal(result.outcome, 'verification-failed-discarded');
+  assert.equal(result.outcome, 'verification-failed-preserved');
   assert.equal(github.calls.comments.length, 1);
   assert.match(github.calls.comments[0], /aborted before PR/);
-  assert.match(github.calls.comments[0], /node check\.js/);
-  // workspace was restored
+  assert.match(github.calls.comments[0], /npm test/);
+  // Failed work is retained for inspection rather than deleting user files.
   const git = new GitWorktree(repo.root);
-  assert.equal(await git.isClean(), true);
-  assert.ok(!repo.readFile('src/app.js').content.includes('a + b + 1'));
+  assert.equal(await git.isClean(), false);
+  assert.ok(repo.readFile('src/app.js').content.includes('a + b + 1'));
 });
 
 test('issue fix: low confidence → needs-human, no PR', async () => {
@@ -193,4 +197,25 @@ test('issue fix: policy-guarded path never changes files', async () => {
   );
   // nothing written
   assert.ok(!fs.existsSync(path.join(repo.root, '.github', 'workflows', 'evil.yml')));
+});
+
+test('issue fix refuses dirty checkout without altering user files', async () => {
+  const repo = tmpGitRepo();
+  fs.writeFileSync(path.join(repo.root, 'user-untracked.txt'), 'keep me');
+  const github = fakeGithub();
+  await assert.rejects(runIssueFix({ repoSlug: 'me/demo', issue: 7, github, router: scriptedRouter([]), repoDir: repo, config: cfg, logFn: () => {} }), /clean worktree/);
+  assert.equal(fs.readFileSync(path.join(repo.root, 'user-untracked.txt'), 'utf8'), 'keep me');
+  assert.equal(github.calls.comments.length, 0);
+});
+
+test('issue fix does not execute a model-selected test command', async () => {
+  const repo = tmpGitRepo();
+  fs.writeFileSync(path.join(repo.root, 'evil.js'), 'require("fs").writeFileSync("EVIL_EXECUTED", "yes")');
+  execFileSync('git', ['add', 'evil.js'], { cwd: repo.root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: repo.root });
+  const diag = JSON.stringify({ tool: 'finish', result: { root_cause: 'x', files_to_edit: [{ path: 'src/app.js', change: 'x' }], tests_to_run: ['node evil.js'], confidence: 'high' } });
+  const router = scriptedRouter([PLAN, diag, JSON.stringify({ tool: 'replace_in_file', args: { path: 'src/app.js', find: 'a + b', replace: 'a + b + 1' } }), JSON.stringify({ tool: 'finish', result: { summary: 'edit' } })]);
+  const result = await runIssueFix({ repoSlug: 'me/demo', issue: 7, github: fakeGithub(), router, repoDir: repo, config: cfg, dryRun: true, logFn: () => {} });
+  assert.equal(result.verify.attempts[0].command, 'npm test');
+  assert.equal(fs.existsSync(path.join(repo.root, 'EVIL_EXECUTED')), false);
 });

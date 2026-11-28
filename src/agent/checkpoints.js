@@ -42,6 +42,18 @@ function ensureDirs(root) {
   fs.mkdirSync(objectsDir(root), { recursive: true });
 }
 
+// Reject symlinks in checkpoint and target paths, including the leaf. This
+// is defense in depth for trusted single-user workspaces, not race-proof OS isolation.
+function noSymlinks(root, rel) {
+  let current = path.resolve(root);
+  for (const part of rel.split('/')) {
+    current = path.join(current, part);
+    try { if (fs.lstatSync(current).isSymbolicLink()) return false; }
+    catch (e) { if (e.code === 'ENOENT') continue; return false; }
+  }
+  return true;
+}
+
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -65,11 +77,12 @@ function safeRel(rel) {
  * on to create there.
  */
 export function snapshotPaths(root, relPaths, { tool = 'tool' } = {}) {
+  if (!noSymlinks(root, '.buddy/checkpoints/objects')) return null;
   const seen = new Set();
   const entries = [];
   for (const raw of relPaths || []) {
     const rel = normalizeRel(raw);
-    if (!safeRel(rel) || seen.has(rel)) continue;
+    if (!safeRel(rel) || seen.has(rel) || !noSymlinks(root, rel)) continue;
     seen.add(rel);
     const abs = path.join(root, rel);
     let buf;
@@ -114,7 +127,10 @@ export function snapshotPaths(root, relPaths, { tool = 'tool' } = {}) {
  */
 export function restoreCheckpoint(root, manifestFile) {
   const out = { restored: [], removed: [], lost: [] };
-  const file = path.join(ckptDir(root), path.basename(manifestFile));
+  if (!noSymlinks(root, '.buddy/checkpoints/objects')) { out.lost.push('(unsafe checkpoint store)'); return out; }
+  const name = path.basename(manifestFile);
+  if (!noSymlinks(root, `.buddy/checkpoints/${name}`)) { out.lost.push('(unsafe manifest)'); return out; }
+  const file = path.join(ckptDir(root), name);
   let manifest;
   try {
     manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -125,7 +141,7 @@ export function restoreCheckpoint(root, manifestFile) {
   }
   for (const f of manifest.files || []) {
     const rel = normalizeRel(f.path);
-    if (!safeRel(rel)) {
+    if (!safeRel(rel) || !noSymlinks(root, rel)) {
       out.lost.push(f.path);
       continue;
     }
@@ -141,7 +157,9 @@ export function restoreCheckpoint(root, manifestFile) {
     }
     let buf;
     try {
+      if (!/^[a-f0-9]{64}$/.test(String(f.hash)) || !noSymlinks(root, `.buddy/checkpoints/objects/${f.hash}`)) throw new Error('unsafe object');
       buf = fs.readFileSync(path.join(objectsDir(root), f.hash));
+      if (sha256(buf) !== f.hash) throw new Error('corrupt object');
     } catch {
       out.lost.push(rel);
       continue;
@@ -162,6 +180,7 @@ export function restoreCheckpoint(root, manifestFile) {
 
 /** Newest-first checkpoint list (newest = index 0 → "/rewind 1"). */
 export function listCheckpoints(root, n = 10) {
+  if (!noSymlinks(root, '.buddy/checkpoints')) return [];
   let files = [];
   try {
     files = fs.readdirSync(ckptDir(root)).filter((f) => f.endsWith('.json')).sort().reverse();
@@ -183,6 +202,7 @@ export function listCheckpoints(root, n = 10) {
 
 /** Keep the newest MAX_MANIFESTS manifests; delete objects none of them reference. */
 export function pruneCheckpoints(root) {
+  if (!noSymlinks(root, '.buddy/checkpoints/objects')) return;
   let files = [];
   try {
     files = fs.readdirSync(ckptDir(root)).filter((f) => f.endsWith('.json')).sort();

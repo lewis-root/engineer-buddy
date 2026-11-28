@@ -64,6 +64,9 @@ import { loadReporters, findReporter, runReporter } from '../tools/reporters.js'
 import * as Channels from '../channels.js';
 import { discoverPlugins, installPlugin, removePlugin, setPluginEnabled, marketplaceEntries, summarizeBundles, pluginKindDirs } from '../plugins.js';
 import { truncate, debugLog } from '../util.js';
+import { runSupervisedTask } from '../agent/supervised-run.js';
+import { detectVerifyCmd } from '../agent/orchestrator.js';
+import { supervisorHeader, renderSupervisorEvent, supervisorResult } from './supervisor-ui.js';
 
 // Version always comes from package.json so the banner can never drift from the release.
 export const VERSION = createRequire(import.meta.url)('../../package.json').version;
@@ -77,13 +80,14 @@ export function fmtTok(n) {
 // ── Slash commands (pure, testable) ──────────────────────────────────────────
 
 export const SLASH_COMMANDS = [
-  'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
+  'supervise', 'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
   'permissions', 'todo', 'tools', 'agents', 'skills', 'mcp', 'tasks', 'plan', 'plans', 'rewind', 'diff', 'hooks', 'docs', 'rename', 'branch', 'fork', 'share', 'verbosity', 'theme', 'output-style', 'statusline', 'why', 'compare', 'memory', 'experience', 'learn', 'review',
   'init', 'export', 'sessions', 'resume', 'status', 'yolo', 'sandbox', 'plugin', 'quit', 'exit', 'add-dir', 'report', 'copy', 'terminal-setup', 'vim', 'ci', 'pr-comments', 'channels', 'dictate', 'voice',
 ];
 
 // Descriptions shown in the slash-command palette (Claude Code style menu).
 export const SLASH_DESCRIPTIONS = {
+  supervise: 'Delegate tickets to OpenHands (explicit auto-approval required)',
   help: 'Show every command',
   new: 'Fresh conversation (memory + experience persist)',
   clear: 'Clear screen and conversation',
@@ -382,7 +386,7 @@ export async function createBuddySession({ root = process.cwd(), router, yolo = 
   if (toolCap.note) console.error(c.dim(`  ↳ ${toolCap.note}`));
   // todoState is shared: the todo tool writes it (local.js), compaction reads
   // it (todo v2 plan anchor) — one object, one truth.
-  const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true });
+  const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, providerRoles: getChatSetting(root, 'providerRoles', null), refinement: getChatSetting(root, 'refinement', null), whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true });
   if (resumeFrom) {
     for (const m of resumeMessages(loadSession(resumeFrom))) session.messages.push(m);
   }
@@ -435,6 +439,8 @@ function makeRenderer({ quiet = false, toolByName = new Map(), verbosity = 'summ
         console.log(c.gray(`  ↳ ${String(ev.observation).split('\n')[0].slice(0, 160)}${String(ev.observation).length > 160 ? '…' : ''}`));
       }
       if (ev.salvaged) console.log(c.gray('  ↺ prose reply salvaged as the plan — approve at the gate or deny to refine'));
+    } else if (ev.type === 'refinement') {
+      console.log(c.gray(`  ↺ advisory review ${ev.pass}: ${ev.action}${ev.reason ? ` (${ev.reason})` : ''}`));
     } else if (ev.type === 'error') {
       console.log(`  ${c.red('!')} ${ev.text}`);
     } else if (ev.type === 'interrupted') {
@@ -720,6 +726,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
   let lastTask = null;
   let busy = false;
   let aborter = null;
+  let supervising = false; // supervisor is foreground-only; chat detachment is not supported
   let msgQueue = []; // messages typed while a turn runs (Claude Code queueing)
   let lastPrompt = null; // /retry: the last real user prompt, re-runnable as-is (v0.66.0)
   // Workspace watcher (v0.60.0 — the capability audit's gap #4): what moved
@@ -1142,6 +1149,55 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
 
   async function handleSlash({ name, args }) {
     switch (name) {
+      case 'supervise': {
+        const legacyFlag = '--allow-openhands-autoapprove';
+        const sdkFlag = '--allow-unisolated-sdk';
+        const isolatedFlag = '--experimental-isolated-sdk';
+        const offlineVerify = args.startsWith('--offline-verify ');
+        if (offlineVerify) args = args.slice('--offline-verify '.length);
+        const resume = args.startsWith('--resume ');
+        const persist = resume || args.startsWith('--save ');
+        const request = persist ? args.slice(resume ? '--resume '.length : '--save '.length) : args;
+        const flag = request.startsWith(isolatedFlag + ' ') ? isolatedFlag : request.startsWith(sdkFlag + ' ') ? sdkFlag : request.startsWith(legacyFlag + ' ') ? legacyFlag : '';
+        if (!flag || !request.slice(flag.length).trim()) {
+          say(`\n  ${c.bold('OpenHands supervisor')}\n  Experimental isolated: /supervise [--save | --resume] ${isolatedFlag} <task>\n  Local: /supervise [--offline-verify] [--save | --resume] ${sdkFlag} <task>\n  Legacy: /supervise ${legacyFlag} <task>\n  SDK asks before actions. Local and legacy modes are NOT sandboxed; experimental isolation is not audited.\n  Use a disposable isolated environment without secrets.\n`);
+          break;
+        }
+        const workerMode = flag === isolatedFlag ? 'sdk-isolated' : flag === sdkFlag ? 'sdk-local' : 'legacy';
+        const verifyMode = offlineVerify || workerMode === 'sdk-isolated' ? 'offline' : 'local';
+        const task = request.slice(flag.length).trim();
+        const verify = detectVerifyCmd(root, config?.orchestrator?.verifyCmd || null);
+        if (!verify) { say(`\n  ${c.red('Cannot start:')} no verification command. Configure orchestrator.verifyCmd or a package.json test script.\n`); break; }
+        say(supervisorHeader(task, verify, { columns: process.stdout.columns || 85, workerMode, verifyMode }));
+        aborter = new AbortController();
+        supervising = true;
+        rl.setBusy('Supervising OpenHands · Ctrl+C to stop');
+        try {
+          const result = await runSupervisedTask({ root, task, router, verifyCmd: verify, signal: aborter.signal, workerMode, verifyMode, persist, resume,
+            approveAction: (actions, approvalSignal) => new Promise((resolve) => {
+              // Show complete JSON; fail closed on Ctrl+C, EOF or ambiguous answer.
+              say(`\n  ${c.yellow('⚠ OPENHANDS ACTION APPROVAL')}  ${c.dim(workerMode === 'sdk-isolated' ? 'Experimental sandbox; review action and promotion carefully.' : 'Local actions are not sandboxed.')}`);
+              for (const action of actions) say(JSON.stringify(action, null, 2).replace(/[\x00-\x1f\x7f-\x9f]/g, (ch) => ch === '\n' ? '\n' : ' '));
+              const token = ++qToken;
+              approvalSignal ||= aborter.signal;
+              const finishApproval = (allowed) => {
+                if (qToken !== token) return; qToken++; approvalDeny = null;
+                approvalSignal.removeEventListener('abort', denyApproval);
+                rl.cancelQuestion(); resolve(allowed);
+              };
+              const denyApproval = () => finishApproval(false);
+              approvalDeny = denyApproval;
+              approvalSignal.addEventListener('abort', denyApproval, { once: true });
+              if (approvalSignal.aborted) return denyApproval();
+              rl.question('  Allow these actions? Type yes or no > ', (answer) => finishApproval(String(answer).trim().toLowerCase() === 'yes'));
+            }),
+            onEvent: (ev) => { const text = renderSupervisorEvent(ev, { columns: process.stdout.columns || 85 }); if (text) say(text); },
+          });
+          say(supervisorResult(result, { columns: process.stdout.columns || 85 }));
+        } catch (e) { say(`\n  ${c.red('✗ Supervisor stopped:')} ${String(e?.message || e).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 350)}\n`); }
+        finally { supervising = false; aborter = null; rl.setBusy(null); }
+        break;
+      }
       case 'help':
         say(
           [
@@ -1153,6 +1209,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
             `  ${c.bold('ctrl+g')}           dictate — press to start, press again to finish; the transcript lands in the draft (/voice for setup)`,
             `  ${c.bold('\\ at line end')}   continue on the next line (multi-line tasks)`,
             `  ${c.bold('!cmd')}            run a shell command yourself (trusted, no gate)`,
+            `  ${c.bold('/supervise')}       stream OpenHands tickets; type /supervise for safety and usage`,
             `  ${c.bold('@path')}           attach a file to the task (e.g. explain @src/app.js)`,
             `  ${c.bold('#note')}           remember a note in project memory (${HARNESS_DIR}/MEMORY.md)`,
             `  ${c.bold('Ctrl+C')}          interrupt the running task (drops queued messages) · twice to quit`,
@@ -2659,6 +2716,8 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
   });
 
   async function dispatch(input) {
+    // Avoid concurrent shell/queued turns racing a supervised checkout.
+    if (supervising && !input.startsWith('/')) { say('  Supervisor is running — Ctrl+C to stop it first.'); rl.prompt(); return; }
     // `!` — the user's own shell passthrough (trusted: no gate, full policy bypass)
     if (input.startsWith('!')) {
       const cmd = input.slice(1).trim();
@@ -2798,6 +2857,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
   // record; live rendering stays off until /tasks attach (or an approval
   // pulls it back). Esc/ctrl+c never kill a detached turn — /tasks stop does.
   function detachTurn() {
+    if (supervising) { say('  Supervisor runs in the foreground; use Ctrl+C to stop it.'); return; }
     if (!aborter || bg) return; // no turn in flight, or already detached
     if (turnBgRecord) {
       // this turn was detached once and re-attached — resume the same record

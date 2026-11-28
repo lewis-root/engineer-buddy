@@ -1,3 +1,4 @@
+# SECURITY: all agent jobs disabled pending deployment redesign; see docs/production-readiness.md.
 # Engineer Buddy — drop-in AI engineer for ANY repo you own.
 # Copy this file into <target-repo>/.github/workflows/engineer-buddy.yml.
 # It pulls the buddy engine from your personal engineer-buddy repo.
@@ -18,9 +19,7 @@ on:
     types: [created]
 
 permissions:
-  contents: write        # fix-issue pushes buddy/* branches
-  pull-requests: write   # reviews + fix PRs
-  issues: write          # triage + audit tracking + commands
+  contents: read
 
 concurrency:
   group: engineer-buddy-${{ github.event.pull_request.number || github.event.issue.number }}
@@ -28,7 +27,7 @@ concurrency:
 
 jobs:
   review:
-    if: github.event_name == 'pull_request'
+    if: false && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Resolve PR number
@@ -68,7 +67,7 @@ jobs:
             --repo-dir "$GITHUB_WORKSPACE"
 
   triage:
-    if: github.event_name == 'issues'
+    if: false && github.event_name == 'issues'
     runs-on: ubuntu-latest
     steps:
       - name: Fetch Engineer Buddy engine
@@ -96,6 +95,7 @@ jobs:
 
   command:
     if: >-
+      false &&
       github.event_name == 'issue_comment' &&
       startsWith(github.event.comment.body, '@engineer-buddy') &&
       github.event.comment.user.type != 'Bot'

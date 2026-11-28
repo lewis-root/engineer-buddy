@@ -1,3 +1,4 @@
+# SECURITY: write-capable agent jobs are disabled pending isolated execution and review.
 # Engineer Buddy self-CI — full dogfooding on its own repo.
 # The buddy tests itself, probes its own brain, reviews its own PRs, and
 # executes @engineer-buddy commands on its own issues — using the code
@@ -16,9 +17,7 @@ on:
     - cron: "0 6 * * 1" # weekly self-audit, Mondays 06:00 UTC
 
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 concurrency:
   group: buddy-ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
@@ -38,11 +37,19 @@ jobs:
           node-version: 22
       - name: Unit tests
         run: npm test
-      - name: Beacon the result to the ci-log branch (git transport — readable without API scopes)
-        if: always()
-        shell: bash
+  # The test job executes PR code with read-only credentials. Publishing the
+  # CI beacon happens in a separate job only for trusted main-branch pushes.
+  ci-beacon:
+    needs: test
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish aggregate test result
         env:
-          STATUS: ${{ job.status }}
+          STATUS: ${{ needs.test.result }}
         run: |
           set -e
           git config user.name "buddy-ci"
@@ -51,11 +58,12 @@ jobs:
           if git rev-parse -q --verify FETCH_HEAD >/dev/null 2>&1; then
             git checkout -B ci-log FETCH_HEAD
           else
-            git checkout -B ci-log
+            git checkout --orphan ci-log
+            git rm -rf . || true
           fi
-          printf '%s os=%s sha=%s at=%s\n' "$STATUS" "${RUNNER_OS:-?}" "${GITHUB_SHA:-?}" "$(date -u +%FT%TZ)" >> ci-log.txt
+          printf '%s sha=%s at=%s\n' "$STATUS" "${GITHUB_SHA:-?}" "$(date -u +%FT%TZ)" >> ci-log.txt
           git add ci-log.txt
-          git commit -m "ci-log: $STATUS on ${RUNNER_OS:-?} for ${GITHUB_SHA::7}"
+          git commit -m "ci-log: $STATUS on ${GITHUB_SHA::7}"
           git push origin ci-log
 
   doctor:
@@ -72,17 +80,30 @@ jobs:
 
   self-review:
     if: >-
+      false && (
       github.event_name == 'pull_request' ||
       (
         github.event_name == 'issue_comment' &&
         startsWith(github.event.comment.body, '@engineer-buddy review') &&
-        github.event.comment.user.type != 'Bot'
-      )
+        github.event.comment.user.type != 'Bot' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      ))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: target
           fetch-depth: 1
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -91,14 +112,18 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           PR="${{ github.event.pull_request.number || github.event.issue.number }}"
-          node src/index.js pr-review \
+          node "$GITHUB_WORKSPACE/engine/src/index.js" pr-review \
             --repo "${{ github.repository }}" \
             --pr "$PR" \
-            --repo-dir "$GITHUB_WORKSPACE"
+            --config "$GITHUB_WORKSPACE/engine/buddy.config.json" \
+            --repo-dir "$GITHUB_WORKSPACE/target"
 
   self-triage:
-    if: github.event_name == 'issues'
+    if: false && github.event_name == 'issues'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -115,11 +140,17 @@ jobs:
 
   self-command:
     if: >-
+      false &&
       github.event_name == 'issue_comment' &&
       !startsWith(github.event.comment.body, '@engineer-buddy review') &&
       startsWith(github.event.comment.body, '@engineer-buddy') &&
-      github.event.comment.user.type != 'Bot'
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     steps:
       - name: Parse command
         id: cmd
@@ -136,9 +167,9 @@ jobs:
           esac
 
       - uses: actions/checkout@v4
-        if: steps.cmd.outputs.skill == 'fix' || steps.cmd.outputs.skill == 'audit'
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         if: steps.cmd.outputs.skill != 'none'
@@ -149,8 +180,9 @@ jobs:
         if: steps.cmd.outputs.skill == 'fix'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.comment.body }}
         run: |
-          ISSUE_NUM="$(echo '${{ github.event.comment.body }}' | head -1 | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
+          ISSUE_NUM="$(printf '%s\n' "$BODY" | head -1 | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
           node src/index.js fix-issue \
             --repo "${{ github.repository }}" \
             --issue "${ISSUE_NUM:-${{ github.event.issue.number }}}" \
@@ -197,8 +229,11 @@ jobs:
           "
 
   weekly-audit:
-    if: github.event_name == 'schedule'
+    if: false && github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
         with:

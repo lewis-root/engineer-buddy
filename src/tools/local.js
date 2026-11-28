@@ -27,6 +27,7 @@ import { createDbTool } from './db.js';
 import { createSecretTool } from './secret.js';
 import { createSchemaTool } from './schema.js';
 import { createBrowserTool } from './browser.js';
+import { createInspectImageTool } from './vision.js';
 import { createContainersTool } from './containers.js';
 import { createCloudTool } from './cloud.js';
 import { createFrontierTool } from './frontier.js';
@@ -249,8 +250,9 @@ export function runBash(cmd, { cwd = process.cwd(), timeoutMs = 180000, maxOutpu
 /** Segment-based secret detection: .env, .env.*, *.pem, *.key, *.p12, secrets.*, *credentials*. */
 export function isSecretPath(rel) {
   return String(rel)
+    .replace(/\\/g, '/')
     .split('/')
-    .some((seg) => /^(\.env(\..*)?)$|\.pem$|\.key$|\.p12$|^secrets\.|credentials/.test(seg));
+    .some((seg) => /^(\.env(\..*)?)$|\.pem$|\.key$|\.p12$|^secrets\.|credentials/i.test(seg));
 }
 
 export class LocalScope {
@@ -317,6 +319,18 @@ export class LocalScope {
     if (abs !== repo.root && !abs.startsWith(repo.root + path.sep)) {
       throw new BuddyError(`path escapes root: ${rel} — only the workspace root${this.extra.size ? ' and mounted extra roots' : ''} are editable. Recover: clone/copy the repo into the workspace, or rerun buddy with --add-dir <abs-path>, or mount it in .buddy/settings.json under permissions.additionalDirectories`, { code: 'PATH_ESCAPE' });
     }
+    // Lexical containment alone follows symlinks outside the workspace.
+    repo.resolveSafe(rest || '.');
+    let existing = abs;
+    while (existing !== repo.root) {
+      try { fs.lstatSync(existing); break; } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+        existing = path.dirname(existing);
+      }
+    }
+    const realRoot = fs.realpathSync(repo.root);
+    const canonical = path.relative(realRoot, fs.realpathSync(existing)).split(path.sep).join('/');
+    if (isSecretPath(canonical) || isAgentDeniedPath(canonical)) throw new BuddyError(`path resolves to protected content: ${rel}`, { code: 'DENIED_PATH' });
     return abs;
   }
 
@@ -328,6 +342,7 @@ export class LocalScope {
     const { rest } = this._rootFor(p);
     if (isSecretPath(rest) || isSecretPath(p)) throw new BuddyError(`refusing to touch likely secrets: ${p}`, { code: 'SECRET_PATH' });
     if (isAgentDeniedPath(rest) || isAgentDeniedPath(p)) throw new BuddyError(`path is protected by policy: ${p}`, { code: 'DENIED_PATH' });
+    this.resolveSafe(p);
     return p;
   }
 
@@ -416,10 +431,11 @@ export class LocalScope {
     // Multi-root (v0.26.0): main workspace first, then every /add-dir root —
     // hits from extra roots are prefixed "alias/" so the path is directly
     // usable in fs_read/fs_replace.
-    const hits = this.repo.search(q, { max, ...opts });
+    const exclude = (file) => isSecretPath(file) || isAgentDeniedPath(file);
+    const hits = this.repo.search(q, { ...opts, max, exclude });
     for (const [alias, repo] of this.extra) {
       if (hits.length >= max) break;
-      for (const h of repo.search(q, { ...opts, max: max - hits.length })) {
+      for (const h of repo.search(q, { ...opts, max: max - hits.length, exclude })) {
         hits.push({ ...h, file: `${alias}/${h.file}` });
       }
     }
@@ -698,6 +714,7 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
     // both ride the machine's/repo's own drivers (never bundled; probed at
     // call time, absent = honest refusal), read/act split with gates.
     createBrowserTool({ root: scope.root }),
+    createInspectImageTool({ scope }),
     createContainersTool({ root: scope.root }),
     // v0.43.0 (checklist §10): cloud resource management — the machine's own
     // aws/gcloud/az, gate-free inspect, gated deploy, honest refusals.

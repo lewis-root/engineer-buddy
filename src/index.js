@@ -30,6 +30,8 @@ import { runReleaseNotes } from './skills/release-notes.js';
 import { startRepl, runOneShot, VERSION } from './terminal/repl.js';
 import { runAutonomous, detectVerifyCmd, planPrompt, focusPrompt, runVerify } from './agent/orchestrator.js';
 import { appendEvent } from './eventslog.js';
+import { runSupervisedTask } from './agent/supervised-run.js';
+import { selectSupervisorCapabilities, discoverSupervisorCapabilities } from './agent/supervisor-capabilities.js';
 import { cmdUpdate } from './update.js';
 import { latestSession, findSession } from './session.js';
 import { importSession } from './session.js';
@@ -39,6 +41,7 @@ import { createWorktree, worktreeSlug } from './tools/worktree.js';
 import { log, warn, setVerbose, truncate, BuddyError } from './util.js';
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
+import { createInterface as createPromiseReadline } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -67,6 +70,11 @@ Local coding agent (Buddy Code — like Claude Code, in your terminal):
                                         until the plan is finished or --max-turns is spent
                                         (default 25). An existing .buddy/todo.json is ADOPTED —
                                         a resumed run continues where it stopped.
+                                        --repair-turns 1 permits one bounded retry after a failed verify
+                                        (default 0; max 3; still limited by --max-turns).
+                                        --resume-in-progress resets interrupted items to pending;
+                                        use only after the previous run has stopped.
+  engineer-buddy supervise "task"       experimental OpenHands supervisor (see docs/openhands-supervisor.md)
   engineer-buddy watch [--json]         watch the workspace (v0.60.0): coalesced change rows
                                         (path + kind — facts only, files are never read);
                                         --debounce ms / --max-events n tune the bounds; Ctrl+C stops
@@ -229,7 +237,7 @@ async function graceful(values, { issueNumber = null, prNumber = null, kind = 't
       try {
         await github.createComment(
           target,
-          `## ⚠️ Engineer Buddy could not complete this ${kind}\n\n\`\`\`\n${truncate(e.message, 500)}\n\`\`\`\n\nAll keyless brain gateways were tried. Nothing was changed in the repository. *(Recurring? Run the "Buddy Doctor" workflow to check gateway health.)*`
+          `## ⚠️ Engineer Buddy could not complete this ${kind}\n\n\`\`\`\n${truncate(e.message, 500)}\n\`\`\`\n\nInspect the local checkout and remote resources before retrying; partial changes may have occurred. *(Recurring? Run the "Buddy Doctor" workflow to check gateway health.)*`
         );
       } catch (e2) {
         warn(`could not post failure notice: ${e2.message}`);
@@ -1453,6 +1461,8 @@ async function cmdRunAuto(argv) {
     options: {
       p: { type: 'string' },
       'max-turns': { type: 'string' },
+      'repair-turns': { type: 'string' },
+      'resume-in-progress': { type: 'boolean', default: false },
       'verify-cmd': { type: 'string' },
       'verify-timeout-ms': { type: 'string' },
       safe: { type: 'boolean', default: false },
@@ -1472,6 +1482,8 @@ async function cmdRunAuto(argv) {
   const root = values.dir ? path.resolve(values.dir) : process.cwd();
   const maxTurns = Number.parseInt(values['max-turns'] ?? '', 10);
   const verifyTimeoutMs = Number.parseInt(values['verify-timeout-ms'] ?? '', 10);
+  const requestedRepairs = Number(values['repair-turns'] ?? 0);
+  const repairBudget = Number.isInteger(requestedRepairs) ? Math.max(0, Math.min(3, requestedRepairs)) : 0;
   const budget = Number.isFinite(maxTurns) && maxTurns >= 1 && maxTurns <= 100 ? maxTurns : 25;
   const vTimeout = Number.isFinite(verifyTimeoutMs) && verifyTimeoutMs >= 1000 ? verifyTimeoutMs : 300000;
   const verify = detectVerifyCmd(root, values['verify-cmd'] || null);
@@ -1490,10 +1502,12 @@ async function cmdRunAuto(argv) {
     root,
     task,
     maxTurns: budget,
+    maxRepairTurns: repairBudget,
+    resumeInProgress: values['resume-in-progress'],
     verifyCmd: values['verify-cmd'] || null,
     verifyTimeoutMs: vTimeout,
-    runOneTurn: async ({ phase, task: t, focus, turn }) => {
-      const text = phase === 'plan' ? planPrompt(t, verify) : focusPrompt(t, focus, verify);
+    runOneTurn: async ({ phase, task: t, focus, turn, recovery }) => {
+      const text = phase === 'plan' ? planPrompt(t, verify) : focusPrompt(t, focus, verify, recovery);
       if (phase === 'plan') console.error(`  [turn ${turn}] PLANNING — ask for the todo v2 plan, nothing else`);
       else console.error(`  [turn ${turn}] FOCUS #${focus.id} — ${truncate(String(focus.text), 80)}`);
       const r = await runOneShot({
@@ -1517,6 +1531,8 @@ async function cmdRunAuto(argv) {
     },
     onEvent: (ev) => {
       if (ev.type === 'orchestratorPlan') console.error(`  [plan] ${ev.mode}${ev.items ? ` — ${ev.items} item(s)` : ''}`);
+      if (ev.type === 'orchestratorResume') console.error(`  [resume] ${ev.items} interrupted item(s) reset to pending`);
+      if (ev.type === 'orchestratorRetry') console.error(`  [retry] #${ev.focus} — repair ${ev.attempt}/${ev.maxRepairTurns}`);
       if (ev.type === 'orchestratorBlocked') {
         console.error(`  [blocked] #${ev.focus} — ${ev.reason}`);
         if (lastVerifyTail) {
@@ -1544,6 +1560,67 @@ async function cmdRunAuto(argv) {
   return s.blocked === 0 && s.remaining === 0 ? 0 : 1;
 }
 
+// Experimental local-only integration. Explicit flag acknowledges OpenHands
+// headless auto-approval; it does not make this process or workspace isolated.
+async function cmdSupervise(argv) {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
+    dir: { type: 'string' }, config: { type: 'string' }, 'verify-cmd': { type: 'string' },
+    'allow-openhands-autoapprove': { type: 'boolean', default: false },
+    'allow-unisolated-sdk': { type: 'boolean', default: false },
+    'experimental-isolated-sdk': { type: 'boolean', default: false },
+    persist: { type: 'boolean', default: false }, resume: { type: 'boolean', default: false }, 'offline-verify': { type: 'boolean', default: false },
+    skill: { type: 'string', multiple: true }, mcp: { type: 'string', multiple: true }, 'list-capabilities': { type: 'boolean', default: false },
+    'worker-timeout-ms': { type: 'string' }, 'verify-timeout-ms': { type: 'string' },
+    retries: { type: 'string' },
+  } });
+  const task = positionals.join(' ').trim();
+  if (values['list-capabilities']) { console.log(JSON.stringify(discoverSupervisorCapabilities(path.resolve(values.dir || process.cwd())), null, 2)); return 0; }
+  if (!task || !values['verify-cmd'] || [values['allow-openhands-autoapprove'], values['allow-unisolated-sdk'], values['experimental-isolated-sdk']].filter(Boolean).length !== 1) {
+    console.error('Usage: buddy supervise "task" --verify-cmd "operator command" (--experimental-isolated-sdk | --allow-unisolated-sdk | --allow-openhands-autoapprove) [--dir PATH] [--retries 0..3]');
+    console.error('WARNING: OpenHands headless auto-approves actions and is not sandboxed by Buddy. Use only a disposable isolated environment.');
+    return 2;
+  }
+  const root = path.resolve(values.dir || process.cwd());
+  const retries = Number(values.retries ?? 1);
+  if (!Number.isInteger(retries) || retries < 0 || retries > 3) throw new Error('--retries must be an integer from 0 to 3');
+  const verifyTimeout = Math.max(1000, Math.min(600000, Number(values['verify-timeout-ms']) || 300000));
+  const workerTimeout = Math.max(1000, Math.min(3600000, Number(values['worker-timeout-ms']) || 600000));
+  const workerMode = values['experimental-isolated-sdk'] ? 'sdk-isolated' : values['allow-unisolated-sdk'] ? 'sdk-local' : 'legacy';
+  const verifyMode = values['offline-verify'] || workerMode === 'sdk-isolated' ? 'offline' : 'local';
+  console.error(verifyMode === 'offline' ? 'Verification: offline copied-workspace sandbox (Linux bubblewrap required; no fallback).' : 'WARNING: verification command runs on the host without isolation.');
+  if (workerMode !== 'sdk-local' && (values.skill?.length || values.mcp?.length)) throw new Error('explicit skill and MCP selection requires SDK mode');
+  if (workerMode !== 'legacy' && !process.stdin.isTTY) throw new Error('SDK action approval requires an interactive terminal; refusing unattended execution');
+  console.error(workerMode === 'sdk-isolated' ? 'EXPERIMENTAL: Linux namespace worker and offline verifier. Not audited or suitable for hostile multi-tenant workloads; model-provider egress remains possible.' : workerMode === 'sdk-local' ? 'WARNING: SDK actions require approval, but local execution is NOT sandboxed and can access the host/network.' : 'WARNING: OpenHands headless auto-approves actions, inherits the environment and may access the host/network. Supervisor review is after execution.');
+  const router = buildRouter(loadConfig({ file: values.config }));
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
+  const approveAction = async (actions, approvalSignal = controller.signal) => {
+        if (!process.stdin.isTTY || controller.signal.aborted) return false;
+        console.error('\nOPENHANDS ACTION APPROVAL (local execution is not sandboxed):');
+        for (const action of actions) console.error(JSON.stringify(action, null, 2));
+        const rl = createPromiseReadline({ input: process.stdin, output: process.stderr });
+        try { return (await rl.question('Type yes to allow, anything else denies: ', { signal: approvalSignal })).trim().toLowerCase() === 'yes'; }
+        catch { return false; } finally { rl.close(); }
+  };
+  try {
+    let capabilities = null;
+    if (values.skill?.length || values.mcp?.length) {
+      capabilities = selectSupervisorCapabilities(root, { skillNames: values.skill || [], mcpNames: values.mcp || [] });
+      const accepted = await approveAction([{ tool: 'capabilities', action: { warning: 'Selected skills are instructions. MCP servers execute code immediately and may access the host, network and SDK credentials.', ...capabilities } }]);
+      if (!accepted) { console.error('Capability selection denied; nothing was started.'); return 1; }
+    }
+    const result = await runSupervisedTask({ root, task, router, verifyCmd: values['verify-cmd'], retries,
+      workerTimeoutMs: workerTimeout, verifyTimeoutMs: verifyTimeout, signal: controller.signal, workerMode, verifyMode, persist: values.persist || values.resume, resume: values.resume,
+      capabilities, capabilitiesApproved: Boolean(capabilities), approveAction,
+      onEvent: (ev) => console.error(`  [supervisor] ${ev.type}${ev.id ? ` #${ev.id}` : ''}${ev.kind ? ` (${ev.kind}${ev.tool ? ` · ${ev.tool}` : ''})` : ''}${ev.reason ? ` — ${truncate(ev.reason, 300)}` : ''}`),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    console.error('Review the full diff yourself. Agent approval is not human approval; changes remain in the checkout.');
+    return result.complete ? 0 : 1;
+  } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); }
+}
+
 async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
   try {
@@ -1559,6 +1636,7 @@ async function main() {
     }
     if (cmd === '-p' || cmd === '--prompt' || cmd === 'run') process.exit(await cmdChat(argv, { oneShot: true }));
     if (cmd === 'run-auto') process.exit(await cmdRunAuto(argv));
+    if (cmd === 'supervise') process.exit(await cmdSupervise(argv));
     if (cmd === 'watch') process.exit(await cmdWatch(argv));
     // Flags-first invocations (e.g. `buddy -c -p "task"`, `buddy -r name`, `buddy --safe -p "…"`)
     // used to fall through to usage() because argv[0] isn't a command word. Route the FULL

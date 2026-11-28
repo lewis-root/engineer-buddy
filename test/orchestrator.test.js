@@ -382,3 +382,75 @@ describe('runAutonomous — the v0.58 drill-take pin', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 });
+
+test('bounded recovery gets diagnostics and re-verifies before unlocking dependent work', async () => {
+  const root = tmpRoot();
+  writeTodoFile(root, items([['1', 'pending'], ['2', 'pending', ['1']]]));
+  const seen = [], events = []; let checks = 0;
+  const out = await runAutonomous({ root, task: 'repair', maxTurns: 4, maxRepairTurns: 1, verifyCmd: 'npm test',
+    runOneTurn: async ({ focus, recovery }) => { seen.push({ id: focus.id, recovery }); return { ok: true }; },
+    runVerifyCmd: async () => (++checks === 1 ? { ok: false, exitCode: 1, tail: 'assertion failure' } : { ok: true, exitCode: 0 }),
+    onEvent: (e) => events.push(e) });
+  assert.deepEqual(seen.map((s) => s.id), ['1', '1', '2']);
+  assert.match(seen[1].recovery.tail, /assertion failure/);
+  assert.equal(out.summary.verifiedByLoop, 2);
+  assert.equal(out.summary.blocked, 0);
+  assert.equal(events.filter((e) => e.type === 'orchestratorRetry').length, 1);
+  assert.equal(planFromTodoFile(root)[0].notes, undefined);
+});
+
+test('recovery is bounded and a missing verifier is never counted as verified', async () => {
+  const root = tmpRoot(); writeTodoFile(root, items([['1', 'pending']]));
+  const out = await runAutonomous({ root, task: 'work', maxTurns: 10, maxRepairTurns: 2, verifyCmd: 'fail',
+    runOneTurn: async () => ({ ok: true }), runVerifyCmd: async () => { throw new Error('unavailable'); } });
+  assert.equal(out.summary.turns, 3); assert.equal(out.summary.blocked, 1); assert.equal(out.summary.done, 0);
+  const root2 = tmpRoot(); writeTodoFile(root2, items([['1', 'pending']]));
+  const noVerifier = await runAutonomous({ root: root2, task: 'work', runOneTurn: async () => ({ ok: true }) });
+  assert.equal(noVerifier.summary.done, 1); assert.equal(noVerifier.summary.verifiedByLoop, 0);
+});
+
+test('aborted orchestration does not start further work', async () => {
+  const root = tmpRoot(); writeTodoFile(root, items([['1', 'pending'], ['2', 'pending']]));
+  const ctl = new AbortController(); let turns = 0;
+  const out = await runAutonomous({ root, task: 'work', signal: ctl.signal, runOneTurn: async () => { turns++; ctl.abort(); return { ok: true }; } });
+  assert.equal(turns, 1); assert.equal(out.summary.aborted, true); assert.equal(out.summary.done, 0);
+});
+
+test('an in-progress item is remaining work, never a completed run', async () => {
+  const root = tmpRoot(); writeTodoFile(root, items([['1', 'in_progress']]));
+  const out = await runAutonomous({ root, task: 'resume', runOneTurn: async () => ({ ok: true }) });
+  assert.equal(out.summary.remaining, 1);
+});
+
+test('real verify command is red, recovery updates fixture, and verify becomes green', async () => {
+  const root = tmpRoot(); writeTodoFile(root, items([['1', 'pending']]));
+  fs.writeFileSync(path.join(root, 'value.json'), '{"value":0}');
+  fs.writeFileSync(path.join(root, 'verify.cjs'), `const a = require('./value.json'); if (a.value !== 1) { console.error('expected value 1'); process.exit(1); }`);
+  let calls = 0;
+  const out = await runAutonomous({ root, task: 'repair value', maxTurns: 3, maxRepairTurns: 1, verifyCmd: 'node verify.cjs',
+    runOneTurn: async ({ recovery }) => { calls++; if (recovery) { assert.match(recovery.tail, /expected value 1/); fs.writeFileSync(path.join(root, 'value.json'), '{"value":1}'); } return { ok: true }; } });
+  assert.equal(calls, 2); assert.equal(out.summary.verifiedByLoop, 1); assert.equal(out.summary.blocked, 0);
+});
+
+test('runVerify identifies an actual timeout', () => {
+  const root = tmpRoot();
+  const out = runVerify(root, 'node -e "setTimeout(() => {}, 10000)"', 1000);
+  assert.equal(out.ok, false); assert.equal(out.timedOut, true);
+});
+
+test('in-progress tasks resume only with explicit operator intent', async () => {
+  const root = tmpRoot(); writeTodoFile(root, items([['1', 'in_progress'], ['2', 'pending', ['1']]]));
+  let called = 0;
+  const paused = await runAutonomous({ root, task: 'resume', runOneTurn: async () => { called++; return { ok: true }; } });
+  assert.equal(called, 0); assert.equal(paused.summary.remaining, 2);
+  const events = [];
+  const out = await runAutonomous({ root, task: 'resume', resumeInProgress: true, runOneTurn: async () => { called++; return { ok: true }; }, onEvent: e => events.push(e) });
+  assert.equal(called, 2); assert.equal(out.summary.done, 2);
+  assert.equal(events.find(e => e.type === 'orchestratorResume').items, 1);
+});
+
+test('a turn cannot mutate orchestrator plan through the focus reference', async () => {
+  const root = tmpRoot(); writeTodoFile(root, items([['1', 'pending']]));
+  const out = await runAutonomous({ root, task: 'work', verifyCmd: 'fail', runOneTurn: async ({ focus }) => { focus.status = 'done'; return { ok: true }; }, runVerifyCmd: async () => ({ ok: false, exitCode: 1 }) });
+  assert.equal(out.summary.done, 0); assert.equal(planFromTodoFile(root)[0].status, 'pending');
+});

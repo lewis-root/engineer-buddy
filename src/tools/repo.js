@@ -16,7 +16,24 @@ export class LocalRepo {
 
   resolveSafe(rel) {
     const p = path.resolve(this.root, rel);
-    if (!p.startsWith(this.root)) throw new BuddyError(`path escapes repo root: ${rel}`, { code: 'PATH_ESCAPE' });
+    const inside = (base, target) => {
+      const relative = path.relative(base, target);
+      return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+    };
+    if (!inside(this.root, p)) throw new BuddyError(`path escapes repo root: ${rel}`, { code: 'PATH_ESCAPE' });
+    // Resolve the closest existing ancestor as well: a path under the repo
+    // can otherwise traverse a symlink into a sibling or an external tree.
+    const realRoot = fs.realpathSync(this.root);
+    let ancestor = p;
+    while (ancestor !== this.root) {
+      try { fs.lstatSync(ancestor); break; } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+        ancestor = path.dirname(ancestor);
+      }
+    }
+    // Dangling links fail closed instead of following them on a later write.
+    const realAncestor = fs.realpathSync(ancestor);
+    if (!inside(realRoot, realAncestor)) throw new BuddyError(`path escapes repo root: ${rel}`, { code: 'PATH_ESCAPE' });
     return p;
   }
 
@@ -71,7 +88,7 @@ export class LocalRepo {
   }
 
   /** Grep-like search; returns first N matches as { file, line, text }. */
-  search(needle, { regex = false, max = 20, caseSensitive = false, globSuffix = null } = {}) {
+  search(needle, { regex = false, max = 20, caseSensitive = false, globSuffix = null, exclude = null } = {}) {
     const results = [];
     let re = null;
     try {
@@ -82,6 +99,7 @@ export class LocalRepo {
     const needleLc = caseSensitive ? needle : needle.toLowerCase();
     for (const f of this.listFiles('', { max: 3000 })) {
       if (globSuffix && !f.endsWith(globSuffix)) continue;
+      if (typeof exclude === 'function' && exclude(f)) continue;
       if (results.length >= max) break;
       const r = this.readFile(f, 200000);
       if (!r) continue;

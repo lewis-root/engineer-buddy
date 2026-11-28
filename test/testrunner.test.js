@@ -116,6 +116,10 @@ test('testrunner: formatTestReport lists failures + rerun hint', () => {
 
 // ── Real end-to-end: spawn node --test in a fixture repo ─────────────────────
 
+const FIXED = `import { test } from 'node:test'; import assert from 'node:assert/strict';
+test('math breaks', () => { assert.equal(2 + 2, 4); });
+test('math adds', () => { assert.equal(1 + 1, 2); });
+`;
 const PASSING = `import { test } from 'node:test'; import assert from 'node:assert/strict';
 test('math adds', () => { assert.equal(1 + 1, 2); });
 `;
@@ -144,7 +148,7 @@ test('testrunner: end-to-end — suite run, rerun-failures after fix, fresh tool
   assert.doesNotMatch(rerun, /1 passed.*2 run|2 run/, 'rerun did not run the whole suite');
 
   // "fix" the file → rerun_failures passes
-  fs.writeFileSync(path.join(root, 'test', 'a.test.js'), PASSING);
+  fs.writeFileSync(path.join(root, 'test', 'a.test.js'), FIXED);
   const fixed = await tool.run({ rerun_failures: true });
   assert.match(fixed, /tests: 1 run · 1 passed · 0 failed/);
 
@@ -179,4 +183,35 @@ test('testrunner: the tool is registered in buildLocalTools (source + registry)'
   assert.ok(t, 'test tool present');
   assert.equal(t.risky, undefined, 'not gated — tests are the safe happy path');
   assert.match(t.description, /rerun_failures/);
+});
+
+
+test('testrunner: accurate exit status and pytest successful summaries', () => {
+  const py = parseResults('pytest', '2 passed, 1 skipped in 0.42s', { code: 0 });
+  assert.equal(py.ok, true);
+  assert.equal(py.passed, 2);
+  assert.equal(py.skipped, 1);
+  assert.equal(parseResults('pytest', 'collection failed', { code: 2 }).ok, false);
+  assert.equal(parseResults('node', '# tests 1\n# pass 1\n# fail 0', { code: 1 }).ok, false);
+});
+
+test('testrunner: missing failure name is not reported as a successful rerun', async () => {
+  const root = fixtureRepo({ broken: true });
+  const tool = createTestTool({ root });
+  await tool.run({});
+  fs.writeFileSync(path.join(root, 'test', 'a.test.js'), PASSING);
+  const result = await tool.run({ rerun_failures: true });
+  assert.match(result, /no tests executed/);
+  assert.match(await tool.run({ rerun_failures: true }), /no tests executed/);
+});
+
+test('testrunner: special characters in targeted names are matched literally', async () => {
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'test'));
+  fs.writeFileSync(path.join(root, 'test', 'a.test.js'), `import { test } from 'node:test';
+test('works (fast)', () => {});
+test('works fast', () => { throw new Error('wrong test'); });
+`);
+  const result = await createTestTool({ root }).run({ target: 'test/a.test.js::works (fast)' });
+  assert.match(result, /1 run · 1 passed · 0 failed/);
 });

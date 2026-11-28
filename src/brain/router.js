@@ -95,6 +95,11 @@ export class GatewayRouter {
     this.state.set(name, s);
   }
 
+  /** Declared adapter capabilities, not a guarantee about every model behind it. */
+  capabilities() {
+    return this.order.map((name) => ({ name, text: true, vision: Boolean(this.gateways.get(name)?.vision), video: false }));
+  }
+
   /** Ask the brain once. Fails only if EVERY gateway fails every round trip. */
   async chat(messages, opts = {}) {
     const attempts = [];
@@ -142,6 +147,12 @@ export class GatewayRouter {
         chain = [...canSee, ...base.filter((n) => !canSee.includes(n))];
         debugLog(`router: image request — vision gateways first (${canSee.join(', ')})`);
       }
+    }
+    // Strict visual verification must never silently fall back to a text-only
+    // gateway, even when the ordinary chat path allows image omission.
+    if (opts.requireVision) {
+      chain = chain.filter((n) => this.gateways.get(n)?.vision === true);
+      if (!chain.length) throw new BuddyError('no vision-capable gateway in the requested chain', { code: 'VISION_UNAVAILABLE' });
     }
     // Non-vision gateways get a string-only view: text parts joined, images
     // replaced by an honest omission note (a text-only API would 400 on
@@ -200,7 +211,7 @@ export class GatewayRouter {
           const latencyMs = Date.now() - t0;
           this._recordSuccess(name);
           this.noteLatency(name, latencyMs);
-          return { ...out, gateway: name, latencyMs, attempts, round };
+          return { ...out, gateway: name, latencyMs, attempts, round, ...(wantsVision && !gw.vision ? { visionOmitted: true } : {}) };
         } catch (e) {
           const latencyMs = Date.now() - t0;
           const isRate = e instanceof RateLimitError;
@@ -240,11 +251,11 @@ export class GatewayRouter {
           for (let round = 1; round <= this.maxRoundTrips; round++) {
             const t0 = Date.now();
             try {
-              const out = await adapter.chat(messages, opts);
+              const out = await adapter.chat(wantsVision && !adapter.vision ? stripImages(messages) : messages, opts);
               const latencyMs = Date.now() - t0;
               this._recordSuccess(name);
               this.noteLatency(name, latencyMs);
-              return { ...out, gateway: name, latencyMs, attempts, round, offline: true };
+              return { ...out, gateway: name, latencyMs, attempts, round, offline: true, ...(wantsVision && !adapter.vision ? { visionOmitted: true } : {}) };
             } catch (e) {
               attempts.push({ gateway: name, ok: false, latencyMs: Date.now() - t0, error: e.message || String(e) });
             }

@@ -208,23 +208,49 @@ export function scoreTask(index, taskText) {
   return rows;
 }
 
+// Bounded process-local cache. Compare full fresh contents, not timestamps:
+// same-size edits and atomic replacements must invalidate too. Very large
+// stores are never retained in memory beyond this call.
+const recallCache = new Map();
+const MAX_CACHED_SOURCE_CHARS = 1048576;
+
 /** The auto-recall path for the task about to run. Reads the store fresh from
- *  disk (no cache), scores by topic similarity, excludes the lessons the
+ *  disk, reuses unchanged indexes and query scores, scores by topic similarity, excludes the lessons the
  *  session harness already injected (recency block) so nothing double-rides,
  *  returns the top-k matches with stats. Never throws; honest empties. */
 export function recallLessons(root, taskText, { max = 5, minScore = 0.35, exclude = [], index = null } = {}) {
   let idx = index;
+  let cached = null;
+  const cacheKey = path.resolve(root);
   if (!idx) {
     let raw = '';
     try {
       raw = fs.readFileSync(experienceFile(root), 'utf8');
     } catch {
+      recallCache.delete(cacheKey);
       return { matches: [], stats: { entries: 0, noEntries: 0, torn: 0, orphans: 0, truncatedFile: false, bytes: 0 }, vocabulary: 0, bestScore: null, reason: 'no experience file yet' };
     }
-    idx = buildExperienceIndex(raw);
+    cached = recallCache.get(cacheKey);
+    if (!cached || cached.raw !== raw) {
+      cached = { raw, index: buildExperienceIndex(raw), scores: new Map() };
+      recallCache.delete(cacheKey);
+      if (raw.length <= MAX_CACHED_SOURCE_CHARS) {
+        recallCache.set(cacheKey, cached);
+        while (recallCache.size > 4) recallCache.delete(recallCache.keys().next().value);
+      }
+    }
+    idx = cached.index;
   }
   const skip = new Set((Array.isArray(exclude) ? exclude : []).map((s) => String(s).replace(/\s+/g, ' ').trim()));
-  const rows = scoreTask(idx, taskText);
+  const query = String(taskText ?? '');
+  let rows = cached?.scores.get(query);
+  if (!rows) {
+    rows = scoreTask(idx, query);
+    if (cached && query.length <= 4096) {
+      cached.scores.set(query, rows);
+      if (cached.scores.size > 32) cached.scores.delete(cached.scores.keys().next().value);
+    }
+  }
   const matches = [];
   for (const r of rows) {
     if (matches.length >= Math.max(0, max | 0)) break;
@@ -236,7 +262,7 @@ export function recallLessons(root, taskText, { max = 5, minScore = 0.35, exclud
   }
   return {
     matches,
-    stats: idx.stats,
+    stats: { ...idx.stats },
     vocabulary: idx.vocabulary,
     // honest-zero semantics: an existing store where NOTHING matched scores
     // exactly 0 — null is reserved for "no store / no entries at all".

@@ -6,7 +6,8 @@
 // per (lib, query) in a session-scoped Map.
 import { htmlToText, decodeEntities } from './web.js';
 
-const cache = new Map(); // key -> {text, url, at}
+const cache = new Map();
+const DOCS_TTL_MS = 3600_000; // key -> {text, url, at}
 
 async function fetchText(url, timeoutMs = 15000) {
   const ctrl = new AbortController();
@@ -61,9 +62,10 @@ function windowAround(text, query) {
 export async function fetchDocs(lib, query = '', { maxChars = 3000, fetchImpl = null } = {}) {
   const slug = String(lib || '').trim().toLowerCase();
   if (!slug) return { ok: false, error: 'library name required — try /docs react hooks' };
-  const key = `${slug}::${String(query).trim().toLowerCase()}`;
+  const key = JSON.stringify([slug, String(query).trim().toLowerCase(), maxChars]);
   const hit = cache.get(key);
-  if (hit) return { ok: true, text: hit.text, url: hit.url, cached: true };
+  if (hit && Date.now() - hit.at < DOCS_TTL_MS) return { ok: true, text: hit.text, url: hit.url, cached: true };
+  if (hit) cache.delete(key);
 
   const url = `https://devdocs.io/${encodeURIComponent(slug)}/`;
   const r = fetchImpl ? await fetchImpl(url) : await fetchText(url);
@@ -77,7 +79,7 @@ export async function fetchDocs(lib, query = '', { maxChars = 3000, fetchImpl = 
   }
   const text = htmlToText(r.body).slice(0, maxChars * 4);
   const windowed = windowAround(text, query).slice(0, maxChars);
-  cache.set(key, { text: windowed, url });
+  cache.set(key, { text: windowed, url, at: Date.now() });
   if (cache.size > 30) cache.delete(cache.keys().next().value); // FIFO cap
   return { ok: true, text: windowed, url };
 }

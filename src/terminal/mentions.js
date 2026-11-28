@@ -10,6 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isSecretPath } from '../tools/local.js';
+import { LocalRepo } from '../tools/repo.js';
+import { isAgentDeniedPath } from '../harness/scaffold.js';
 
 const ESC = '\x01';
 const MENTION_RE = /(?:^|[\s(])@([\w.][\w./-]*)/g;
@@ -116,6 +118,14 @@ function attachOne(rel, { root, readCap, dirCap, maxFileBytes, maxImageBytes, bu
   const abs = path.resolve(root, rel);
   if (!(abs + path.sep).startsWith(path.resolve(root) + path.sep) && abs !== path.resolve(root)) {
     return { path: rel, ok: false, error: 'outside the workspace' };
+  }
+  try {
+    new LocalRepo(root).resolveSafe(rel);
+    const real = fs.realpathSync(abs);
+    const canonical = path.relative(fs.realpathSync(root), real).split(path.sep).join('/');
+    if (isSecretPath(canonical) || isAgentDeniedPath(canonical) || isAgentDeniedPath(rel)) return { path: rel, ok: false, error: 'protected path (secrets are never attached)' };
+  } catch (e) {
+    return { path: rel, ok: false, error: e.code === 'ENOENT' ? 'not found' : 'outside the workspace or inaccessible' };
   }
   const image = isImagePath(rel);
   if (!image && budget <= 0) return { path: rel, ok: false, error: 'attachment budget reached — not attached' };

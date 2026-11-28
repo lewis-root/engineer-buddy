@@ -1,0 +1,157 @@
+{
+  "at": "2026-11-27T17:48:33.221Z",
+  "note": "Single live sample per task and mode; same configured fallback chain, independent runs; successful-call counts omit failed provider attempts. No generated code is executed. Counts do not establish statistical significance.",
+  "node": "v20.20.2",
+  "tasks": [
+    {
+      "task": "simple",
+      "mode": "baseline",
+      "status": "pass",
+      "success": true,
+      "completed": true,
+      "error": null,
+      "latencyMs": 22467,
+      "calls": 1,
+      "tokensIn": 621,
+      "tokensOut": 14,
+      "reportedCalls": 1,
+      "estimatedCalls": 0,
+      "reviewPasses": 0,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "gateways": {
+        "pollinations": {
+          "calls": 1,
+          "charsOut": 32,
+          "tokIn": 621,
+          "tokOut": 14,
+          "reportedCalls": 1
+        }
+      },
+      "advisory": null
+    },
+    {
+      "task": "simple",
+      "mode": "review-on",
+      "status": "pass",
+      "success": true,
+      "completed": true,
+      "error": null,
+      "latencyMs": 16285,
+      "calls": 1,
+      "tokensIn": 621,
+      "tokensOut": 14,
+      "reportedCalls": 1,
+      "estimatedCalls": 0,
+      "reviewPasses": 0,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "gateways": {
+        "pollinations": {
+          "calls": 1,
+          "charsOut": 32,
+          "tokIn": 621,
+          "tokOut": 14,
+          "reportedCalls": 1
+        }
+      },
+      "advisory": null
+    },
+    {
+      "task": "math",
+      "mode": "baseline",
+      "status": "unavailable",
+      "success": false,
+      "completed": false,
+      "error": "brain offline: all gateways failed after 1 round-trips — kilo: network error: no response headers within 15000ms | llm7: rate-limited (87178s) | pollinations: rate-limited (9s) | duckai: no x-vqd-4 token in handshake — wait ~87178s for the rate limit to lift, then /retry (or say \"continue\")",
+      "latencyMs": 15675,
+      "calls": 0,
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "reportedCalls": 0,
+      "estimatedCalls": 0,
+      "reviewPasses": 0,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "gateways": {},
+      "advisory": null
+    },
+    {
+      "task": "math",
+      "mode": "review-on",
+      "status": "pass",
+      "success": true,
+      "completed": true,
+      "error": null,
+      "latencyMs": 37410,
+      "calls": 1,
+      "tokensIn": 636,
+      "tokensOut": 64,
+      "reportedCalls": 1,
+      "estimatedCalls": 0,
+      "reviewPasses": 1,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "gateways": {
+        "pollinations": {
+          "calls": 1,
+          "charsOut": 135,
+          "tokIn": 636,
+          "tokOut": 64,
+          "reportedCalls": 1
+        }
+      },
+      "advisory": {
+        "status": "unavailable",
+        "reason": "review unavailable"
+      }
+    },
+    {
+      "task": "repository-edit",
+      "mode": "baseline",
+      "status": "unavailable",
+      "success": false,
+      "completed": false,
+      "error": "brain offline: all gateways failed after 1 round-trips — kilo: network error: no response headers within 15000ms | llm7: rate-limited (7s) | pollinations: rate-limited (10s) | duckai: no x-vqd-4 token in handshake — wait ~10s for the rate limit to lift, then /retry (or say \"continue\")",
+      "latencyMs": 15600,
+      "calls": 0,
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "reportedCalls": 0,
+      "estimatedCalls": 0,
+      "reviewPasses": 0,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "gateways": {},
+      "advisory": null
+    },
+    {
+      "task": "repository-edit",
+      "mode": "review-on",
+      "status": "fail",
+      "success": false,
+      "completed": false,
+      "error": "brain offline: all gateways failed after 1 round-trips — kilo: network error: no response headers within 15000ms | llm7: circuit open (retry in ~87088s) | pollinations: rate-limited (26s) | duckai: no x-vqd-4 token in handshake — wait ~87088s for the rate limit to lift, then /retry (or say \"continue\")",
+      "latencyMs": 36888,
+      "calls": 1,
+      "tokensIn": 647,
+      "tokensOut": 103,
+      "reportedCalls": 1,
+      "estimatedCalls": 0,
+      "reviewPasses": 0,
+      "toolCalls": 1,
+      "toolErrors": 0,
+      "gateways": {
+        "pollinations": {
+          "calls": 1,
+          "charsOut": 401,
+          "tokIn": 647,
+          "tokOut": 103,
+          "reportedCalls": 1
+        }
+      },
+      "advisory": null
+    }
+  ],
+  "rssBytes": 72962048
+}

@@ -85,6 +85,18 @@ export class GitWorktree {
     return (await this._git(['log', '-1', '--format=%h %s'])).trim();
   }
 
+  /** Stage and commit only the agent's recorded files; never sweep the tree. */
+  async commitFiles(files, message) {
+    if (!Array.isArray(files) || !files.length || files.some((f) => typeof f !== 'string' || !f || f.startsWith('/') || f.split(/[\\/]/).includes('..'))) {
+      throw new BuddyError('git commit: invalid or empty file list', { code: 'BAD_PATH' });
+    }
+    const staged = await this._git(['diff', '--cached', '--name-only', '-z']);
+    if (staged) throw new BuddyError('git commit: existing staged changes; refusing to include them', { code: 'DIRTY_INDEX' });
+    await this._git(['add', '--', ...files]);
+    await this._git(['-c', `user.name=${this.identityName}`, '-c', `user.email=${this.identityEmail}`, 'commit', '--only', '-m', message, '--', ...files]);
+    return (await this._git(['log', '-1', '--format=%h %s'])).trim();
+  }
+
   /** Changed-file stats for the audit trail. */
   async diffStat({ against = 'HEAD~1' } = {}) {
     const out = await this._git(['diff', '--numstat', against]).catch(() => '');

@@ -144,22 +144,30 @@ export function parseResults(kind, stdout, { durationMs = 0, timedOut = false, c
         }
       }
     }
-    out.ok = out.failed === 0;
-    out.summary = `tests: ${out.total ?? '?'} run · ${out.passed ?? '?'} passed · ${out.failed ?? '?'} failed · ${out.skipped ?? 0} skipped (${(durationMs / 1000).toFixed(1)}s)`;
+    out.ok = code === 0 && out.failed === 0;
+    const executed = out.total === null ? '?' : Math.max(0, out.total - out.skipped);
+    out.summary = `tests: ${executed} run · ${out.passed ?? '?'} passed · ${out.failed ?? '?'} failed · ${out.skipped ?? 0} skipped (${(durationMs / 1000).toFixed(1)}s)`;
+    if (code !== 0 && out.failed === 0) out.summary += ` — runner exited with code ${code}`;
     return out;
   }
   if (kind === 'pytest') {
-    // "-q" summary: "2 failed, 10 passed, 1 skipped in 0.42s"
-    const m = /(\d+) failed(?:[^\d]+(\d+) passed)?(?:[^\d]+(\d+) skipped)?/.exec(stdout);
-    if (m) {
-      out.failed = Number(m[1]);
-      out.passed = m[2] !== undefined ? Number(m[2]) : null;
-      out.skipped = m[3] !== undefined ? Number(m[3]) : 0;
-      out.total = (out.failed || 0) + (out.passed || 0) + (out.skipped || 0);
+    // Parse each count independently: successful runs have no "failed" field,
+    // and pytest can reorder summary counts or report collection errors.
+    const summary = stdout.split('\n').findLast((line) => /\bin [\d.]+s/.test(line)) || '';
+    const count = (label) => {
+      const m = new RegExp(`(\\d+) ${label}\\b`).exec(summary);
+      return m ? Number(m[1]) : 0;
+    };
+    if (summary) {
+      out.failed = count('failed') + count('error') + count('errors');
+      out.passed = count('passed');
+      out.skipped = count('skipped');
+      out.total = out.failed + out.passed + out.skipped;
     }
     for (const f of stdout.matchAll(/^FAILED (.+)$/gm)) out.failures.push({ name: f[1] });
-    out.ok = out.failed === 0;
-    out.summary = out.total !== null ? `tests: ${out.total} run · ${out.passed ?? 0} passed · ${out.failed} failed · ${out.skipped} skipped (${(durationMs / 1000).toFixed(1)}s)` : 'pytest finished';
+    out.ok = code === 0 && out.failed === 0;
+    out.summary = out.total !== null ? `tests: ${out.total} run · ${out.passed} passed · ${out.failed} failed · ${out.skipped} skipped (${(durationMs / 1000).toFixed(1)}s)` : `pytest ${out.ok ? 'passed' : `FAILED (exit ${code})`}`;
+    if (out.total !== null && code !== 0 && out.failed === 0) out.summary += ` — runner exited with code ${code}`;
     return out;
   }
   if (kind === 'go') {
@@ -278,13 +286,17 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
       } catch (e) {
         return `ERROR: test run failed to start: ${e.message}`;
       }
+      if (runner.kind === 'node' && (name || rerunPattern) && res.total !== null && res.passed === 0 && res.failed === 0 && res.skipped >= res.total) {
+        res.ok = false;
+        res.summary += ' — no tests executed; they may not match or may be skipped';
+      }
       // Remember failures for rerun. Names carry over as a --test-name-pattern
       // (works suite-wide); a per-file list is only used when EVERY failure
       // came from a single targeted file.
       if (res.failures?.length) {
         lastFailures = res.failures.map((f) => ({ file: file || null, name: f.name }));
       } else if (!res.ok) {
-        lastFailures = [{ file, name: null }];
+        if (!rerun_failures || !lastFailures?.length) lastFailures = [{ file, name: null }];
       } else {
         lastFailures = null;
       }

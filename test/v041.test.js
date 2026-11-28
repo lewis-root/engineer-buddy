@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+const { DatabaseSync } = await import('node:sqlite').catch(() => ({ DatabaseSync: null }));
+const sqliteUnavailable = DatabaseSync ? false : 'node:sqlite requires Node.js 22.5 or newer';
 import {
   parseDbTarget, looksLikeWrite, renderRows, sqliteSchema,
   bridgeScript, runBridge, runDbQuery, createDbTool,
@@ -88,7 +89,7 @@ test('db: renderRows caps cells, shows ∅, and truncates long tables', () => {
   assert.match(many, /… 240 more rows/);
 });
 
-test('db: live sqlite — schema, select, read-mode write refusal, approved write, params', async () => {
+test('db: live sqlite — schema, select, read-mode write refusal, approved write, params', { skip: sqliteUnavailable }, async () => {
   const root = tmp();
   const db = new DatabaseSync(path.join(root, 'app.db'));
   db.exec('CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT, done INTEGER DEFAULT 0)');
@@ -111,7 +112,7 @@ test('db: live sqlite — schema, select, read-mode write refusal, approved writ
   engine.close();
 });
 
-test('db: fresh create + native read-only enforcement surfaces honestly', async () => {
+test('db: fresh create + native read-only enforcement surfaces honestly', { skip: sqliteUnavailable }, async () => {
   const root = tmp();
   const made = await runDbQuery({ path: 'new.db', create: 'true', mode: 'write', sql: 'CREATE TABLE a(x INTEGER)' }, { root });
   assert.match(made, /\[read-write\]/);
@@ -120,7 +121,7 @@ test('db: fresh create + native read-only enforcement surfaces honestly', async 
   assert.match(sneaky, /ERROR:|readonly/i);
 });
 
-test('db: sqliteSchema caps tables and lists views', () => {
+test('db: sqliteSchema caps tables and lists views', { skip: sqliteUnavailable }, () => {
   const root = tmp();
   const db = new DatabaseSync(path.join(root, 'x.db'));
   db.exec('CREATE TABLE one(i); CREATE TABLE two(i); CREATE VIEW v AS SELECT 1');

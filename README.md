@@ -6,6 +6,10 @@
 
 **Buddy Code** — a Claude Code-style coding agent in your terminal (chat, explore, edit, run, verify, **search the web**) — **plus five GitHub skills** (autonomous PR review, issue → fix PR, dependency auditing, issue triage, release notes).
 
+## Optional advisory review and bounded recovery
+
+Enable opt-in answer review in `.buddy/settings.json` with `{"chat":{"refinement":{"enabled":true,"maxPasses":1}}}`. Add `"vision":true` to permit visual review when a gateway declares image support. Reviews are advisory, can be wrong, and may send task context and images to configured providers. They do not bypass permissions. `inspect_image` can attach a local screenshot during a chat turn after approval; the selected model must actually support images. `buddy run-auto "task" --repair-turns 1` permits one bounded retry after a failed verification command. `--resume-in-progress` explicitly resumes interrupted plan items only after the previous run has stopped. See [the architecture audit, configuration, actual tests, benchmarks and limitations](docs/intelligence-upgrade.md).
+
 ## See it (v0.64.1, real output — captured, not mocked)
 
 ![the version flag answers before dispatch](docs/screenshots/version.png)
@@ -710,3 +714,11 @@ The tool registry + agent core are generic (see `docs/ARCHITECTURE.md`):
 9. **Local Ollama tier** — fully offline mode for private repos
 
 Full design rationale, failover state machine, tool taxonomy, and the safety model: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+### Production deployment safety
+
+The bundled write-capable GitHub agent workflows are disabled pending a secure deployment redesign. The local daemon is not a multi-tenant isolation boundary. See [production readiness and operating boundaries](docs/production-readiness.md) before deploying; previously copied workflow templates must be disabled separately.
+
+### Experimental OpenHands supervisor
+
+`buddy supervise` delegates bounded tickets to a separately installed OpenHands CLI and verifies/reviews the changes. In the original interactive TUI, use `/supervise --allow-unisolated-sdk <task>` for per-action SDK approvals and streamed progress. This local worker is not sandboxed. OpenHands headless mode automatically approves actions and is not sandboxed by Buddy; explicit opt-in and a disposable isolated environment are required. See [the supervisor guide](docs/openhands-supervisor.md).

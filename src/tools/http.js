@@ -105,7 +105,7 @@ async function attempt(fetchImpl, url, init, timeoutMs, signal) {
     else signal.addEventListener('abort', onOuterAbort, { once: true });
   }
   try {
-    return await fetchImpl(url, { redirect: 'follow', signal: ac.signal, ...init });
+    return await fetchImpl(url, { redirect: 'error', signal: ac.signal, ...init });
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onOuterAbort);

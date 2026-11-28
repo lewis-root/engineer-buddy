@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   review:
+    if: false # Disabled: executes PR checkout code with a write token.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

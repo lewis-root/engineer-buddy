@@ -166,7 +166,7 @@ export function buildWebTools({ fetchImpl = globalThis.fetch, timeoutMs = 25000,
     }
     try {
       return await fetchImpl(url, {
-        redirect: 'follow',
+        redirect: 'error',
         signal: ac.signal,
         headers: {
           'user-agent': UA,
