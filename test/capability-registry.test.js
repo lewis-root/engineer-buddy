@@ -3,7 +3,7 @@ import { CapabilityRegistry, createBuiltinCapabilityRegistry, validateCapability
 const descriptor = () => ({ id:'tool.example', name:'Example', category:'tool', description:'A test tool', version:'1', source:'fixture', module:'test/fixture.js', risk:'high', permissions:['network'], dependencies:[], platforms:['linux'], evidence:['test/capability-registry.test.js'], limitations:['Not a real tool.'] });
 test('registry is metadata only, with readiness and authorization unevaluated', () => {
  const r=new CapabilityRegistry([descriptor()]); const e=r.get('tool.example');
- assert.equal(e.authorization,'not-evaluated'); assert.equal(e.readiness,'not-evaluated'); assert.equal(typeof r.execute,'undefined');
+ assert.equal(e.authorization,'not-evaluated'); assert.equal(e.readiness,'not-evaluated'); assert.equal(e.metadata.entrypoint,e.module); assert.equal(e.metadata.trust,'not-assessed'); assert.equal(e.metadata.inputSchema,'not-documented'); assert.equal(typeof r.execute,'undefined');
  assert.equal(r.get('missing'),null); assert.deepEqual(r.list({category:'worker'}),[]);
 });
 test('registry rejects malformed, duplicated, executable or self-authorizing metadata', () => {
@@ -20,7 +20,7 @@ test('registry copies inputs and outputs, preventing metadata mutation', () => {
  const out=r.get(d.id); out.permissions.push('admin'); assert.deepEqual(r.get(d.id).permissions,['network']);
 });
 test('built-in entries are bounded, sorted and do not claim availability', () => {
- const r=createBuiltinCapabilityRegistry(); const all=r.list(); assert.equal(all.length,3); assert.deepEqual(all.map(x=>x.id),[...all.map(x=>x.id)].sort());
+ const r=createBuiltinCapabilityRegistry(); const all=r.list(); assert.equal(all.length,11); assert.ok(['agent','worker','provider','tool','skill','mcp','workflow','extension'].every(category=>all.some(e=>e.category===category)));  assert.deepEqual(all.map(x=>x.id),[...all.map(x=>x.id)].sort());
  assert.ok(all.every(x=>x.readiness==='not-evaluated' && x.authorization==='not-evaluated'));
  assert.equal(r.list({category:'worker'}).length,2); assert.throws(()=>r.list({category:'garbage'}),/category/);
 });

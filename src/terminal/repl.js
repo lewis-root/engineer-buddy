@@ -67,6 +67,7 @@ import { truncate, debugLog } from '../util.js';
 import { runSupervisedTask } from '../agent/supervised-run.js';
 import { detectVerifyCmd } from '../agent/orchestrator.js';
 import { supervisorHeader, renderSupervisorEvent, renderSupervisorStreamEvent, supervisorResult } from './supervisor-ui.js';
+import { renderCapabilityInspection } from './capability-ui.js';
 
 // Version always comes from package.json so the banner can never drift from the release.
 export const VERSION = createRequire(import.meta.url)('../../package.json').version;
@@ -80,7 +81,7 @@ export function fmtTok(n) {
 // ── Slash commands (pure, testable) ──────────────────────────────────────────
 
 export const SLASH_COMMANDS = [
-  'supervise', 'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
+  'supervise', 'capabilities', 'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
   'permissions', 'todo', 'tools', 'agents', 'skills', 'mcp', 'tasks', 'plan', 'plans', 'rewind', 'diff', 'hooks', 'docs', 'rename', 'branch', 'fork', 'share', 'verbosity', 'theme', 'output-style', 'statusline', 'why', 'compare', 'memory', 'experience', 'learn', 'review',
   'init', 'export', 'sessions', 'resume', 'status', 'yolo', 'sandbox', 'plugin', 'quit', 'exit', 'add-dir', 'report', 'copy', 'terminal-setup', 'vim', 'ci', 'pr-comments', 'channels', 'dictate', 'voice',
 ];
@@ -88,6 +89,7 @@ export const SLASH_COMMANDS = [
 // Descriptions shown in the slash-command palette (Claude Code style menu).
 export const SLASH_DESCRIPTIONS = {
   supervise: 'Delegate tickets to OpenHands (explicit auto-approval required)',
+  capabilities: 'Inspect curated capability metadata (not authorization)',
   help: 'Show every command',
   new: 'Fresh conversation (memory + experience persist)',
   clear: 'Clear screen and conversation',
@@ -249,7 +251,7 @@ export function formatDiffReport({ status = '', stat = '', diff = '', gitFailed 
 
 // ── Session factory ──────────────────────────────────────────────────────────
 
-export async function makeScopeAndTools({ root, router = null, onEvent = () => {}, approval = null, modes = null, onPlanApproved = () => {}, routing = null, extraDirs = [] } = {}) {
+export async function makeScopeAndTools({ root, router = null, onEvent = () => {}, approval = null, modes = null, onPlanApproved = () => {}, routing = null, extraDirs = [], directToolGrants = null } = {}) {
   // Multi-root workspace (v0.26.0): permissions.additionalDirectories from
   // user + project settings become alias-addressable roots ("alias/path").
   const extraRoots = buildExtraRoots(root);
@@ -316,7 +318,7 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   // bridged tools ride into the sub-agent world too — one tool surface at
   // every level. Server→client notifications stream out as {type:'mcp'}
   // events (narration + events.jsonl), flood-capped inside the client.
-  const mcp = await connectMcpServers(root, {
+  const mcp = directToolGrants !== null ? { connected: [], failed: [] } : await connectMcpServers(root, {
     onNotification: (ev) => {
       try {
         onEvent({ type: 'mcp', ...ev });
@@ -370,13 +372,13 @@ function makeHarness(root, recencyTexts = null) {
 }
 
 /** Create a chat session bound to a workspace root. */
-export async function createBuddySession({ root = process.cwd(), router, yolo = false, approval = null, charBudget, resumeFrom = null, modes = null, onPlanApproved = () => {}, onEvent = () => {}, repoMap = null, effort = null, streaming = null, onStream = null, routing = null, extraDirs = [] } = {}) {
-  const { tools, todoState, mcp, shells, skills, userToolWarnings, scope, extraRoots, reporters, sandbox, plugins: installedPlugins, pluginWarnings, lsp: lspInfo } = await makeScopeAndTools({ root, router, onEvent, approval, modes, onPlanApproved, routing, extraDirs });
+export async function createBuddySession({ root = process.cwd(), router, yolo = false, approval = null, charBudget, resumeFrom = null, modes = null, onPlanApproved = () => {}, onEvent = () => {}, repoMap = null, effort = null, streaming = null, onStream = null, routing = null, extraDirs = [], directToolGrants = null } = {}) {
+  const { tools, todoState, mcp, shells, skills, userToolWarnings, scope, extraRoots, reporters, sandbox, plugins: installedPlugins, pluginWarnings, lsp: lspInfo } = await makeScopeAndTools({ root, router, onEvent, approval, modes, onPlanApproved, routing, extraDirs, directToolGrants });
   const recencyLessonTexts = recentLessons(root); // read ONCE — same list the harness block and the task-level recall exclude-set see
   const harness = makeHarness(root, recencyLessonTexts).hctx;
   // Hooks: the deterministic guarantee layer (.buddy/settings.json). One
   // runner per session — the REPL reads it for /hooks, the loop obeys it.
-  const hooks = new HookRunner({ root });
+  const hooks = directToolGrants === null ? new HookRunner({ root }) : null;
   // Rules engine (v0.19.0): user → project settings.json under permissions.
   const { perms, warnings: permissionWarnings } = loadPermissions(root);
   // chat.toolCallCap (v0.64.1): the per-tool 6-call default is REMOVED — absent
@@ -508,7 +510,9 @@ export function appendMemoryNote(root, note) {
 
 // ── Headless one-shot ────────────────────────────────────────────────────────
 
-export async function runOneShot({ router, root = process.cwd(), task, safe = false, yolo = false, quiet = false, config = {}, outputFormat = 'text', resumeFrom = null, extraDirs = [] } = {}) {
+export async function runOneShot({ router, root = process.cwd(), task, safe = false, yolo = false, quiet = false, config = {}, outputFormat = 'text', resumeFrom = null, extraDirs = [], directToolGrants = null } = {}) {
+  if (directToolGrants !== null && (!Array.isArray(directToolGrants) || directToolGrants.length > 128 || directToolGrants.some(name => typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || name === 'task' || name.startsWith('mcp__')) || new Set(directToolGrants).size !== directToolGrants.length)) throw new TypeError('invalid direct tool grants; task and MCP are unsupported');
+  if (directToolGrants !== null) directToolGrants = [...directToolGrants];
   const events = [];
   const fmt = ['text', 'json', 'stream-json'].includes(outputFormat) ? outputFormat : 'text';
   const jsonModes = fmt === 'json' || fmt === 'stream-json';
@@ -568,6 +572,7 @@ export async function runOneShot({ router, root = process.cwd(), task, safe = fa
     routing: buildRoutingConfig(config, root, effortRef),
     repoMap: repoMapProvider,
     extraDirs,
+    directToolGrants,
     streaming: oneShotStream ? { enabled: true } : null,
     onStream: oneShotStream
       ? (frag) => {
@@ -630,7 +635,7 @@ export async function runOneShot({ router, root = process.cwd(), task, safe = fa
   } catch {
     /* recall must never break a turn */
   }
-  const out = await chat.turn(taskText, { images: taskImages });
+  const out = await chat.turn(taskText, { images: taskImages, toolGrants: directToolGrants });
   if (fmt === 'json') {
     process.stdout.write(
       `${JSON.stringify(
@@ -1149,6 +1154,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
 
   async function handleSlash({ name, args }) {
     switch (name) {
+      case 'capabilities': say(renderCapabilityInspection(args, { root, config })); break;
       case 'supervise': {
         const legacyFlag = '--allow-openhands-autoapprove';
         const sdkFlag = '--allow-unisolated-sdk';
@@ -1211,6 +1217,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
             `  ${c.bold('\\ at line end')}   continue on the next line (multi-line tasks)`,
             `  ${c.bold('!cmd')}            run a shell command yourself (trusted, no gate)`,
             `  ${c.bold('/supervise')}       stream OpenHands tickets; type /supervise for safety and usage`,
+            `  ${c.bold('/capabilities')}    inspect the curated capability catalog (read-only)`,
             `  ${c.bold('@path')}           attach a file to the task (e.g. explain @src/app.js)`,
             `  ${c.bold('#note')}           remember a note in project memory (${HARNESS_DIR}/MEMORY.md)`,
             `  ${c.bold('Ctrl+C')}          interrupt the running task (drops queued messages) · twice to quit`,

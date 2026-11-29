@@ -33,6 +33,8 @@ import { appendEvent } from './eventslog.js';
 import { runSupervisedTask } from './agent/supervised-run.js';
 import { selectSupervisorCapabilities, discoverSupervisorCapabilities } from './agent/supervisor-capabilities.js';
 import { createBuiltinCapabilityRegistry, CAPABILITY_SCHEMA_VERSION } from './capabilities/registry.js';
+import { inspectCapabilityFiles } from './capabilities/local-inspection.js';
+import { discoverLocalCapabilityMetadata } from './capabilities/local-discovery.js';
 import { cmdUpdate } from './update.js';
 import { latestSession, findSession } from './session.js';
 import { importSession } from './session.js';
@@ -399,6 +401,8 @@ async function cmdChat(argv, { oneShot = false } = {}) {
       safe: { type: 'boolean', default: false },
       yolo: { type: 'boolean', default: false },
       'add-dir': { type: 'string', multiple: true },
+      'strict-tools': { type: 'boolean', default: false },
+      'grant-tool': { type: 'string', multiple: true },
       record: { type: 'string' },
       quiet: { type: 'boolean', default: false },
       config: { type: 'string' },
@@ -425,6 +429,9 @@ async function cmdChat(argv, { oneShot = false } = {}) {
   // BEFORE loadConfig/buildRouter — a version probe needs neither config nor network,
   // and the strict parser must never see the option as an unknown-flag crash.
   if (values.version) { console.log(VERSION); return 0; }
+  if (values['grant-tool']?.length && !values['strict-tools']) throw new Error('--grant-tool requires --strict-tools');
+  if (values['strict-tools'] && !(oneShot || values.p || !process.stdin.isTTY)) throw new Error('--strict-tools is supported only in one-shot mode');
+
   // --add-dir (v0.65): repeatable; each occurrence mounts one external directory
   // for this session. Absolute or workspace-relative — resolved against the root.
   const addDirs = (values['add-dir'] || []).map((d) => path.resolve(d));
@@ -548,6 +555,7 @@ async function cmdChat(argv, { oneShot = false } = {}) {
       outputFormat: fmt,
       resumeFrom: resumeFile,
       extraDirs: addDirs,
+      directToolGrants: values['strict-tools'] ? (values['grant-tool'] || []) : null,
     });
     // v0.36.0 review catch: the kept-note used to print only on the
     // interactive path (via the onExit hook) — a --worktree one-shot run
@@ -1573,13 +1581,16 @@ async function cmdSupervise(argv) {
     'experimental-isolated-sdk': { type: 'boolean', default: false },
     persist: { type: 'boolean', default: false }, resume: { type: 'boolean', default: false }, 'offline-verify': { type: 'boolean', default: false },
     skill: { type: 'string', multiple: true }, mcp: { type: 'string', multiple: true }, 'list-capabilities': { type: 'boolean', default: false },
+    'strict-sdk-actions': { type: 'boolean', default: false }, 'sdk-action-grant': { type: 'string', multiple: true }, 'sdk-file-path': { type: 'string', multiple: true },
+    'supervisor-provider': { type: 'string', multiple: true }, 'policy-summary': { type: 'boolean', default: false },
+    'supervisor-max-calls': { type: 'string' }, 'supervisor-max-bytes': { type: 'string' },
     'worker-timeout-ms': { type: 'string' }, 'verify-timeout-ms': { type: 'string' },
     retries: { type: 'string' },
   } });
   const task = positionals.join(' ').trim();
   if (values['list-capabilities']) { console.log(JSON.stringify(discoverSupervisorCapabilities(path.resolve(values.dir || process.cwd())), null, 2)); return 0; }
   if (!task || !values['verify-cmd'] || [values['allow-openhands-autoapprove'], values['allow-unisolated-sdk'], values['experimental-isolated-sdk']].filter(Boolean).length !== 1) {
-    console.error('Usage: buddy supervise "task" --verify-cmd "operator command" (--experimental-isolated-sdk | --allow-unisolated-sdk | --allow-openhands-autoapprove) [--dir PATH] [--retries 0..3]');
+    console.error('Usage: buddy supervise "task" --verify-cmd "operator command" (--experimental-isolated-sdk | --allow-unisolated-sdk | --allow-openhands-autoapprove) [--dir PATH] [--retries 0..3] [--strict-sdk-actions [--sdk-action-grant file-editor|terminal|promotion]...] [--sdk-file-path PATH]... [--supervisor-provider NAME]... [--policy-summary] [--supervisor-max-calls N] [--supervisor-max-bytes N]');
     console.error('WARNING: OpenHands headless auto-approves actions and is not sandboxed by Buddy. Use only a disposable isolated environment.');
     return 2;
   }
@@ -1590,11 +1601,22 @@ async function cmdSupervise(argv) {
   const workerTimeout = Math.max(1000, Math.min(3600000, Number(values['worker-timeout-ms']) || 600000));
   const workerMode = values['experimental-isolated-sdk'] ? 'sdk-isolated' : values['allow-unisolated-sdk'] ? 'sdk-local' : 'legacy';
   const verifyMode = values['offline-verify'] || workerMode === 'sdk-isolated' ? 'offline' : 'local';
+  if (values['sdk-action-grant']?.length && !values['strict-sdk-actions']) throw new Error('--sdk-action-grant requires --strict-sdk-actions');
+  const sdkActionGrants = values['strict-sdk-actions'] ? (values['sdk-action-grant'] || []) : null;
+  const budgetNumber = (value, label) => {
+    if (value === undefined) return null;
+    if (!/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error(`invalid ${label}`);
+    return Number(value);
+  };
+  const maxCalls = budgetNumber(values['supervisor-max-calls'], '--supervisor-max-calls');
+  const maxBytes = budgetNumber(values['supervisor-max-bytes'], '--supervisor-max-bytes');
+  const supervisorDisclosureBudget = maxCalls === null && maxBytes === null ? null : { maxCalls, maxBytes };
   console.error(verifyMode === 'offline' ? 'Verification: offline copied-workspace sandbox (Linux bubblewrap required; no fallback).' : 'WARNING: verification command runs on the host without isolation.');
   if (workerMode !== 'sdk-local' && (values.skill?.length || values.mcp?.length)) throw new Error('explicit skill and MCP selection requires SDK mode');
   if (workerMode !== 'legacy' && !process.stdin.isTTY) throw new Error('SDK action approval requires an interactive terminal; refusing unattended execution');
   console.error(workerMode === 'sdk-isolated' ? 'EXPERIMENTAL: Linux namespace worker and offline verifier. Not audited or suitable for hostile multi-tenant workloads; model-provider egress remains possible.' : workerMode === 'sdk-local' ? 'WARNING: SDK actions require approval, but local execution is NOT sandboxed and can access the host/network.' : 'WARNING: OpenHands headless auto-approves actions, inherits the environment and may access the host/network. Supervisor review is after execution.');
   const router = buildRouter(loadConfig({ file: values.config }));
+  if (values['supervisor-provider']?.length) console.error('Supervisor provider restriction applies only to planner/reviewer calls; SDK worker and verification network access are not restricted.');
   const controller = new AbortController();
   const interrupt = () => controller.abort();
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
@@ -1615,7 +1637,8 @@ async function cmdSupervise(argv) {
     }
     const result = await runSupervisedTask({ root, task, router, verifyCmd: values['verify-cmd'], retries,
       workerTimeoutMs: workerTimeout, verifyTimeoutMs: verifyTimeout, signal: controller.signal, workerMode, verifyMode, persist: values.persist || values.resume, resume: values.resume,
-      capabilities, capabilitiesApproved: Boolean(capabilities), approveAction,
+      capabilities, capabilitiesApproved: Boolean(capabilities), approveAction, sdkActionGrants, capturePolicyDecisions: values['policy-summary'], sdkFilePaths: values['sdk-file-path'] || null, supervisorProviderGrants: values['supervisor-provider'] || null, supervisorDisclosureBudget,
+      onPolicyDecision: (decision) => console.error(`  [capability policy] ${decision.outcome}: ${decision.reason}${decision.counts ? ` (skills ${decision.counts.skills}, MCP servers ${decision.counts.mcp})` : decision.phase ? ` (${decision.phase})` : ''}`),
       onEvent: (ev) => console.error(`  [supervisor] ${ev.type}${ev.id ? ` #${ev.id}` : ''}${ev.kind ? ` (${ev.kind}${ev.tool ? ` · ${ev.tool}` : ''})` : ''}${ev.reason ? ` — ${truncate(ev.reason, 300)}` : ''}`),
     });
     console.log(JSON.stringify(result, null, 2));
@@ -1625,12 +1648,13 @@ async function cmdSupervise(argv) {
 }
 
 function cmdCapabilities(argv) {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { category: { type: 'string' } } });
-  if (positionals.length) { console.error('Usage: buddy capabilities [--category NAME]'); return 2; }
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { category: { type: 'string' }, 'check-local': { type: 'boolean', default: false }, discover: { type: 'boolean', default: false }, dir: { type: 'string' }, config: { type: 'string' } } });
+  if (positionals.length) { console.error('Usage: buddy capabilities [--category NAME] [--check-local] [--discover] [--dir PATH] [--config PATH]'); return 2; }
   let capabilities;
-  try { capabilities = createBuiltinCapabilityRegistry().list({ category: values.category }); }
+  try { capabilities = createBuiltinCapabilityRegistry().list({ category: values.category }); if (values['check-local']) capabilities = capabilities.map(entry => ({ ...entry, localInspection: inspectCapabilityFiles(entry) })); }
   catch (e) { console.error(`Cannot list capabilities: ${e.message}`); return 2; }
-  console.log(JSON.stringify({ schemaVersion: CAPABILITY_SCHEMA_VERSION, notice: 'Curated metadata only; availability and authorization are not evaluated.', capabilities }, null, 2));
+  const discovery = values.discover ? discoverLocalCapabilityMetadata({ root: path.resolve(values.dir || process.cwd()), config: loadConfig({ file: values.config }) }) : undefined;
+  console.log(JSON.stringify({ schemaVersion: CAPABILITY_SCHEMA_VERSION, notice: 'Curated metadata only; availability and authorization are not evaluated.', capabilities, ...(discovery ? { discovery } : {}) }, null, 2));
   return 0;
 }
 

@@ -9,6 +9,13 @@ import { runIsolatedOpenHands, inspectIsolatedWorker } from '../workers/isolated
 import { runIsolatedVerification, probeOfflineVerification } from '../workers/isolated-verify.js';
 import { collectEvidence, requireCleanGit } from '../workers/evidence.js';
 import { openSupervisorStore, workspaceFingerprint } from './supervisor-store.js';
+import { evaluateSupervisorCapabilitySelection } from '../capabilities/supervisor-policy.js';
+import { createSdkActionPolicy } from '../capabilities/sdk-action-policy.js';
+import { createSdkFileScope } from '../capabilities/sdk-file-scope.js';
+import { createPolicyDecisionBuffer } from '../capabilities/decision-buffer.js';
+import { budgetSupervisorDisclosure } from '../capabilities/supervisor-disclosure-budget.js';
+import { randomUUID } from 'node:crypto';
+import { restrictSupervisorProviders } from '../capabilities/supervisor-provider-policy.js';
 
 export function runVerifyAsync(root, command, { timeoutMs = 300000, signal } = {}) {
   return new Promise((resolve) => {
@@ -32,10 +39,38 @@ export function runVerifyAsync(root, command, { timeoutMs = 300000, signal } = {
   });
 }
 
-export async function runSupervisedTask({ root, task, router, verifyCmd, retries = 1, workerTimeoutMs = 600000, verifyTimeoutMs = 300000, signal, onEvent = () => {}, onStreamEvent = null, workerMode = 'legacy', approveAction = null, persist = false, resume = false, capabilities = null, capabilitiesApproved = false, verifyMode = 'local' }) {
+export async function runSupervisedTask({ root, task, router, verifyCmd, retries = 1, workerTimeoutMs = 600000, verifyTimeoutMs = 300000, signal, onEvent = () => {}, onStreamEvent = null, workerMode = 'legacy', approveAction = null, persist = false, resume = false, capabilities = null, capabilitiesApproved = false, onPolicyDecision = null, capturePolicyDecisions = false, sdkActionGrants = null, sdkFilePaths = null, supervisorProviderGrants = null, supervisorDisclosureBudget = null, verifyMode = 'local' }) {
   if (!['local', 'offline'].includes(verifyMode)) throw new Error('unsupported verification mode');
-  if (capabilities && capabilitiesApproved !== true) throw new Error('capabilities require explicit operator approval');
-  if (capabilities && workerMode !== 'sdk-local') throw new Error('capability selection requires SDK worker');
+  if (sdkActionGrants !== null && !['sdk-local', 'sdk-isolated'].includes(workerMode)) throw new Error('SDK action grants require an SDK worker');
+  if (sdkActionGrants !== null && capabilities) throw new Error('SDK action grants cannot govern selected skills or MCP servers');
+  const sdkActionPolicy = sdkActionGrants === null ? null : createSdkActionPolicy(sdkActionGrants);
+  const sdkFileScope = sdkFilePaths === null ? null : createSdkFileScope({ root, workerMode, paths: sdkFilePaths, grants: sdkActionGrants });
+  if (sdkActionGrants !== null) sdkActionGrants = [...sdkActionGrants];
+  if (sdkFilePaths !== null) sdkFilePaths = [...sdkFilePaths];
+  if (supervisorProviderGrants !== null) {
+    router = restrictSupervisorProviders(router, supervisorProviderGrants);
+    supervisorProviderGrants = [...supervisorProviderGrants];
+  }
+  const policyBuffer = capturePolicyDecisions === true ? createPolicyDecisionBuffer() : null;
+  const reportPolicy = (decision) => { policyBuffer?.record(decision); try { const pending = onPolicyDecision?.(decision); if (pending && typeof pending.then === 'function') Promise.resolve(pending).catch(() => {}); } catch {} };
+  if (supervisorDisclosureBudget !== null) {
+    if (!supervisorDisclosureBudget || typeof supervisorDisclosureBudget !== 'object' || Array.isArray(supervisorDisclosureBudget) || Object.keys(supervisorDisclosureBudget).some(k => !['maxCalls','maxBytes'].includes(k))) throw new TypeError('invalid supervisor disclosure budget');
+    const { maxCalls = null, maxBytes = null } = supervisorDisclosureBudget;
+    router = budgetSupervisorDisclosure(router, { maxCalls, maxBytes, onDecision: reportPolicy });
+    supervisorDisclosureBudget = { maxCalls, maxBytes };
+  }
+
+
+  if (capabilities) {
+    const decision = evaluateSupervisorCapabilitySelection({ root, capabilities, approved: capabilitiesApproved, workerMode });
+    // Snapshot the reviewed selection before notifying observers or awaiting.
+    if (decision.outcome === 'allow') capabilities = structuredClone(capabilities);
+    reportPolicy(decision);
+    if (decision.reason === 'approval_required') throw new Error('capabilities require explicit operator approval');
+    if (decision.reason === 'unsupported_worker') throw new Error('capability selection requires SDK worker');
+    if (decision.outcome !== 'allow') throw new Error(`capability selection denied: ${decision.reason}`);
+  }
+
   if (workerMode === 'sdk-isolated' && verifyMode !== 'offline') throw new Error('isolated SDK worker requires offline verification');
   if (!['legacy', 'sdk-local', 'sdk-isolated'].includes(workerMode)) throw new Error('unsupported worker mode; isolation backend not configured');
   if (!task?.trim() || !verifyCmd?.trim()) throw new Error('task and operator verification command are required');
@@ -44,12 +79,22 @@ export async function runSupervisedTask({ root, task, router, verifyCmd, retries
   if (verifyMode === 'offline') { const probe = probeOfflineVerification(); if (!probe.ok) throw new Error(probe.reason); }
   if (workerMode === 'sdk-isolated') inspectIsolatedWorker();
   if (!resume) requireCleanGit(root);
-  const profile = createHash('sha256').update(JSON.stringify({ workerMode, verifyMode, capabilities })).digest('hex');
+  const profile = createHash('sha256').update(JSON.stringify({ workerMode, verifyMode, capabilities, ...(sdkActionGrants !== null ? { sdkActionGrants } : {}), ...(sdkFilePaths !== null ? { sdkFilePaths } : {}), ...(supervisorProviderGrants !== null ? { supervisorProviderGrants } : {}), ...(supervisorDisclosureBudget !== null ? { supervisorDisclosureBudget } : {}) })).digest('hex');
   const store = persist ? openSupervisorStore(root, { task, verifyCmd, profile, resume }) : null;
-  try { return await supervise({ task, retries, signal, onEvent, onStreamEvent, initialTickets: store?.saved?.tickets || null, onState: store ? (tickets) => store.save(tickets) : () => {},
+  try { const result = await supervise({ task, retries, signal, onEvent, onStreamEvent, initialTickets: store?.saved?.tickets || null, onState: store ? (tickets) => store.save(tickets) : () => {},
     plan: (t) => modelPlan(router, t, { singleFilePerTicket: workerMode === 'sdk-isolated' }),
     work: ({ ticket, feedback, signal: workerSignal, onEvent: workerEvent, onInternalEvent }) => {
       const wrapApproval = (phase) => typeof approveAction !== 'function' ? null : async (actions, approvalSignal) => {
+        if (sdkActionPolicy) {
+          const decision = sdkActionPolicy.evaluate(actions, phase);
+          reportPolicy(decision);
+          if (decision.outcome !== 'allow') return false;
+        }
+        if (sdkFileScope) {
+          const allowed = sdkFileScope.evaluate(actions, phase);
+          reportPolicy(Object.freeze({ schemaVersion: 1, decisionId: randomUUID(), timestamp: new Date().toISOString(), policy: 'supervisor-sdk-file-scope', outcome: allowed ? 'allow' : 'deny', reason: allowed ? 'scope_match' : 'scope_mismatch', phase }));
+          if (!allowed) return false;
+        }
         onInternalEvent({ type: 'approvalRequired', actionCount: Array.isArray(actions) ? actions.length : null, phase });
         try {
           const answer = await approveAction(actions, approvalSignal);
@@ -70,5 +115,7 @@ export async function runSupervisedTask({ root, task, router, verifyCmd, retries
     },
     evidence: async () => collectEvidence(root),
     review: (context) => modelReview(router, context),
-  }); } finally { store?.close(); }
+  });
+    return policyBuffer ? { ...result, policyDecisions: policyBuffer.snapshot() } : result;
+  } finally { store?.close(); }
 }

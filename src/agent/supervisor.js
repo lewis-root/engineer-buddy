@@ -110,7 +110,9 @@ export async function supervise(options) {
   stream.start();
   try {
     const result = await superviseCore({ ...options, onInternalEvent: (event) => stream.publish(event), onEvent: (event) => {
-      stream.publish(event);
+      // The legacy core emits finalBlocked on interruption as well as on a
+      // finished review. Do not turn cancellation into a completed check.
+      if (!(event.type === 'finalBlocked' && options?.signal?.aborted)) stream.publish(event);
       try { onEvent(event); } catch {}
     } });
     stream.finish(result.aborted ? 'cancelled' : result.complete ? 'completed' : 'incomplete');

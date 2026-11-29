@@ -405,7 +405,15 @@ export function createChat({
    * Run one user turn to completion (wrapped by turn() for the task ledger).
    * @returns {{said:string|null, steps:number}}
    */
-  async function turnImpl(userText, { signal = null, skill = null, anchor = null, images = [] } = {}) {
+  async function turnImpl(userText, { signal = null, skill = null, anchor = null, images = [], toolGrants = null } = {}) {
+    // An embedding operator may narrow this turn to exact, already registered
+    // tool names. This is an invocation gate, not an OS or provider sandbox.
+    let grantedTools = null;
+    if (toolGrants !== null) {
+      if (!Array.isArray(toolGrants) || toolGrants.length > 128 || toolGrants.some(name => typeof name !== 'string' || !byName.has(name)) || new Set(toolGrants).size !== toolGrants.length) throw new TypeError('invalid per-turn tool grants');
+      if (hooks) throw new Error('per-turn tool grants cannot govern hooks');
+      grantedTools = new Set(toolGrants);
+    }
     // UserPromptSubmit hook: exit 2 refuses the prompt BEFORE it enters the
     // conversation or costs a brain call (deterministic gatekeeper).
     if (hooks) {
@@ -698,11 +706,15 @@ export function createChat({
       let durationMs = null; // Aurora: real wall time of the run, for the dotted-leader card
       let decisionCall = false; // why contract: risky tools + todo — the plan IS decisions (v0.46)
       let whyBounced = false; // set when the loop bounced a why-less decision call
+      let grantDenied = false;
       // Plan mode hard wall: refuse BEFORE caps burn or gates fire.
       if (impl && modes?.plan && !PLAN_TOOLS.has(tool)) {
         observation = `ERROR: plan mode is active — only research tools are allowed (${[...PLAN_TOOLS].join(', ')}). Use fs_search/fs_read/fs_list to investigate, then call exit_plan with your plan.`;
       } else if (!impl) {
         observation = `ERROR: unknown tool "${tool}". Available: ${[...byName.keys()].join(', ')}`;
+      } else if (grantedTools && !grantedTools.has(tool)) {
+        denied = true; grantDenied = true;
+        observation = 'DENIED by per-turn tool grants: this tool was not granted and did not run.';
       } else {
         // Per-tool per-turn cap: a tool's DECLARED maxCalls always wins; the
         // global default is Infinity — the 6-call default is REMOVED (v0.64.1).
@@ -873,7 +885,7 @@ export function createChat({
 
       debugLog(`chat step ${step}: ${tool}${denied ? ' (denied)' : ''} → ${truncate(observation, 120)}`);
       const why = extractWhy(parsed.value);
-      onEvent({ type: 'tool', tool, args, observation, denied, salvaged, preview, ...(why ? { why } : {}), ...(whyBounced ? { whyBounced: true } : {}), argText: impl?.render ? String(impl.render(args) || '').slice(0, 200) : '', durationMs, model: res.model, gateway: res.gateway });
+      onEvent({ type: 'tool', tool, args, observation, denied, salvaged, preview, ...(why ? { why } : {}), ...(whyBounced ? { whyBounced: true } : {}), argText: !grantDenied && impl?.render ? String(impl.render(args) || '').slice(0, 200) : '', durationMs, model: res.model, gateway: res.gateway });
       messages.push({ role: 'assistant', content: JSON.stringify({ tool, args }) });
       const whyNote = !whyContract && !denied && decisionCall && !why
         ? '\n\nNOTE (why contract): every decision carries a why — add a one-sentence "why" field to decision calls (writes, commands, plan updates).'

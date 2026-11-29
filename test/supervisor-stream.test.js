@@ -75,3 +75,35 @@ test('SDK approval lifecycle is typed without changing legacy events or exposing
 
  } finally {if(original===undefined)delete process.env.OPENHANDS_SDK_PYTHON;else process.env.OPENHANDS_SDK_PYTHON=original;fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('ticket review completion follows actual review and does not invent a failed check', async () => {
+ const events=[]; let attempt=0;
+ const result=await supervise(fixture({retries:1,verify:async()=>({ok:true}),review:async({ticket})=>{
+  if(ticket.id==='final') return {decision:'approve',reason:'ok'};
+  return ++attempt===1?{decision:'reject',reason:'needs work'}:{decision:'approve',reason:'ok'};
+ },onStreamEvent:e=>events.push(e)}));
+ assert.equal(result.complete,true);
+ const review=events.filter(e=>e.type==='check.completed'&&e.payload.phase==='review');
+ assert.deepEqual(review.map(e=>[e.payload.ticketId,e.payload.ok]),[['1',false],['1',true],['final',true]]);
+ for(const event of review.filter(e=>e.payload.ticketId==='1')) assert.match(events[events.indexOf(event)+1].type,/^step\.(retrying|completed)$/);
+ const noReview=[];
+ await supervise(fixture({retries:0,verify:async()=>({ok:false}),onStreamEvent:e=>noReview.push(e)}));
+ assert.equal(noReview.some(e=>e.type==='check.completed'&&e.payload.phase==='review'),false);
+});
+
+test('interrupted ticket review is not represented as a completed check', async () => {
+ const events=[],controller=new AbortController();
+ const result=await supervise(fixture({signal:controller.signal,review:async()=>{controller.abort();return {decision:'approve',reason:'ok'};},onStreamEvent:e=>events.push(e)}));
+ assert.equal(result.aborted,true); assert.ok(events.some(e=>e.type==='check.started'&&e.payload.phase==='review'));
+ assert.equal(events.some(e=>e.type==='check.completed'&&e.payload.phase==='review'),false);
+ assert.equal(events.at(-1).type,'run.cancelled');
+});
+
+test('interrupted final review does not falsely report a completed review', async () => {
+ const events=[],legacy=[],controller=new AbortController();
+ const result=await supervise(fixture({signal:controller.signal,review:async({ticket})=>{if(ticket.id==='final')controller.abort();return {decision:'approve',reason:'ok'};},onEvent:e=>legacy.push(e),onStreamEvent:e=>events.push(e)}));
+ assert.equal(result.aborted,true);assert.ok(legacy.some(e=>e.type==='finalBlocked'));
+ assert.ok(events.some(e=>e.type==='check.started'&&e.payload.ticketId==='final'&&e.payload.phase==='review'));
+ assert.equal(events.some(e=>e.type==='check.completed'&&e.payload.ticketId==='final'&&e.payload.phase==='review'),false);
+ assert.equal(events.at(-1).type,'run.cancelled');
+});
