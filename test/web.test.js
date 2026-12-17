@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWebTools, htmlToText, decodeEntities, parseDdgResults, blockedHost } from '../src/tools/web.js';
+import {
+  buildWebTools,
+  htmlToText,
+  decodeEntities,
+  parseDdgResults,
+  parseBingRss,
+  parseBingHtml,
+  parseSearxJson,
+  blockedHost,
+} from '../src/tools/web.js';
 
 // ── Fixtures (offline — no real network calls in tests) ─────────────────────
 
@@ -28,6 +37,27 @@ const DDG_LITE = `
 <tr><td class='result-snippet'>The JavaScript reference on MDN.</td></tr>
 </table></body></html>`;
 
+const BING_RSS = `<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"><channel>
+<title>Bing: node fs</title>
+<item><title>Node.js fs API &amp; docs</title><link>https://nodejs.org/api/fs.html</link><description>File system documentation.</description></item>
+<item><title>Duplicate</title><link>https://nodejs.org/api/fs.html</link><description>duplicate</description></item>
+<item><title>Local</title><link>http://localhost/secret</link><description>not allowed</description></item>
+</channel></rss>`;
+
+// u=a1<base64url("https://example.com/b")> — Bing's /ck/a redirect shape.
+const BING_HTML = `<ol id="b_results">
+<li class="b_algo" data-id="1"><h2><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=x&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9i&amp;ntb=1">Example <strong>result</strong></a></h2>
+<p class="b_lineclamp2">A <b>Bing</b> snippet.<a class="b_algoReadMore" href="https://www.bing.com/ck/a">Read more</a></p></li>
+<li class="b_algo" data-id="2"><h2><a href="https://direct.example/page">Direct result</a></h2><p>Second snippet.</p></li>
+</ol>`;
+
+const SEARX_JSON = JSON.stringify({
+  results: [
+    { title: 'SearX result', url: 'https://example.org/a', content: 'From SearXNG.' },
+    { title: 'Local', url: 'http://127.0.0.1/x', content: 'not allowed' },
+  ],
+});
+
 function fakeFetch(pages) {
   const calls = [];
   const fn = async (url, opts = {}) => {
@@ -36,6 +66,14 @@ function fakeFetch(pages) {
       if (typeof match === 'string' ? url.includes(match) : match.test(url)) {
         if (page instanceof Error) throw page;
         if (typeof page === 'number') return { ok: page < 400, status: page, headers: { get: () => 'text/html' }, text: async () => 'error page' };
+        if (page && typeof page === 'object' && page.status) {
+          return {
+            ok: page.status >= 200 && page.status < 300,
+            status: page.status,
+            headers: { get: (h) => (String(h).toLowerCase() === 'location' ? page.location || '' : page.type || 'text/html') },
+            text: async () => page.body || '',
+          };
+        }
         return { ok: true, status: 200, headers: { get: () => page.type || 'text/html' }, text: async () => page.body };
       }
     }
@@ -107,6 +145,38 @@ test('parseDdgResults: parses the lite endpoint shape', () => {
   assert.equal(results[0].snippet, 'The JavaScript reference on MDN.');
 });
 
+// ── Bing / SearXNG parsing ───────────────────────────────────────────────────
+
+test('parseBingRss: parses items, decodes entities, dedupes, drops unsafe URLs', () => {
+  const results = parseBingRss(BING_RSS, { limit: 10 });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].url, 'https://nodejs.org/api/fs.html');
+  assert.equal(results[0].title, 'Node.js fs API & docs');
+  assert.equal(results[0].snippet, 'File system documentation.');
+});
+
+test('parseBingHtml: unwraps Bing /ck/a links and extracts title/snippet', () => {
+  const results = parseBingHtml(BING_HTML, { limit: 10 });
+  assert.equal(results.length, 2);
+  assert.equal(results[0].url, 'https://example.com/b');
+  assert.equal(results[0].title, 'Example result');
+  assert.equal(results[0].snippet, 'A Bing snippet.');
+  assert.equal(results[1].url, 'https://direct.example/page');
+  assert.equal(results[1].snippet, 'Second snippet.');
+});
+
+test('parseSearxJson: parses results and drops unsafe URLs', () => {
+  const results = parseSearxJson(SEARX_JSON, { limit: 10 });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].url, 'https://example.org/a');
+  assert.equal(results[0].title, 'SearX result');
+  assert.equal(results[0].snippet, 'From SearXNG.');
+});
+
+test('parseSearxJson: malformed JSON is empty, never a throw', () => {
+  assert.deepEqual(parseSearxJson('<html>not json</html>'), []);
+});
+
 // ── web_fetch ────────────────────────────────────────────────────────────────
 
 test('web_fetch: converts HTML to text, caps content', async () => {
@@ -147,16 +217,76 @@ test('web_fetch: HTTP errors and network failures return friendly ERROR lines', 
   assert.match(await d.run({ url: 'https://y.com/' }), /ERROR: fetch failed/);
 });
 
+test('web_fetch: follows redirects and reports the final URL', async () => {
+  const fetchImpl = async (url) => {
+    if (url === 'https://openai.com/chatgpt/') {
+      return { status: 301, headers: { get: (h) => (h === 'location' ? 'https://chatgpt.com/' : '') }, text: async () => '' };
+    }
+    if (url === 'https://chatgpt.com/') {
+      return { status: 200, headers: { get: () => 'text/html' }, text: async () => '<html><body><p>ChatGPT</p></body></html>' };
+    }
+    return { status: 404, headers: { get: () => '' }, text: async () => '' };
+  };
+  const [, webFetch] = buildWebTools({ fetchImpl });
+  const out = await webFetch.run({ url: 'https://openai.com/chatgpt/' });
+  assert.ok(out.startsWith('FETCHED https://chatgpt.com/'), out);
+  assert.ok(out.includes('ChatGPT'));
+});
+
+test('web_fetch: refuses a redirect to a blocked host', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    return { status: 302, headers: { get: (h) => (h === 'location' ? 'http://localhost/secret' : '') }, text: async () => '' };
+  };
+  const [, webFetch] = buildWebTools({ fetchImpl });
+  const out = await webFetch.run({ url: 'https://example.com/redirect' });
+  assert.match(out, /ERROR: fetch failed/);
+  assert.match(out, /redirect to blocked address/);
+  assert.equal(calls.length, 1); // the blocked hop was never requested
+});
+
+test('web_fetch: follows a relative redirect', async () => {
+  const fetchImpl = async (url) => {
+    if (url === 'https://example.com/old') {
+      return { status: 308, headers: { get: (h) => (h === 'location' ? '/new' : '') }, text: async () => '' };
+    }
+    if (url === 'https://example.com/new') {
+      return { status: 200, headers: { get: () => 'text/plain' }, text: async () => 'moved' };
+    }
+    return { status: 404, headers: { get: () => '' }, text: async () => '' };
+  };
+  const [, webFetch] = buildWebTools({ fetchImpl });
+  const out = await webFetch.run({ url: 'https://example.com/old' });
+  assert.ok(out.startsWith('FETCHED https://example.com/new'), out);
+  assert.ok(out.includes('moved'));
+});
+
 // ── web_search ───────────────────────────────────────────────────────────────
 
-test('web_search: formats results from the html endpoint', async () => {
-  const fetchImpl = fakeFetch([['duckduckgo.com/html', { body: DDG_HTML }]]);
+test('web_search: uses Bing RSS first and labels the provider', async () => {
+  const fetchImpl = fakeFetch([['bing.com/search', { type: 'application/rss+xml', body: BING_RSS }]]);
   const [webSearch] = buildWebTools({ fetchImpl });
   const out = await webSearch.run({ query: 'node fs api' });
   assert.ok(out.startsWith('SEARCH "node fs api"'));
+  assert.ok(out.includes('(Bing RSS)'));
   assert.ok(out.includes('https://nodejs.org/api/fs.html'));
-  assert.ok(out.includes('Node.js fs API docs'));
+  assert.ok(out.includes('Node.js fs API & docs'));
   assert.equal(fetchImpl.calls.length, 1);
+  assert.ok(fetchImpl.calls[0].includes('format=rss'));
+});
+
+test('web_search: falls back to DuckDuckGo HTML when Bing RSS is empty', async () => {
+  const fetchImpl = fakeFetch([
+    ['bing.com/search', { type: 'application/rss+xml', body: '<rss><channel></channel></rss>' }],
+    ['duckduckgo.com/html', { body: DDG_HTML }],
+  ]);
+  const [webSearch] = buildWebTools({ fetchImpl });
+  const out = await webSearch.run({ query: 'node fs api' });
+  assert.ok(out.startsWith('SEARCH "node fs api"'));
+  assert.ok(out.includes('(DuckDuckGo HTML)'));
+  assert.ok(out.includes('https://nodejs.org/api/fs.html'));
+  assert.equal(fetchImpl.calls.length, 2);
 });
 
 test('web_search: falls back to the lite endpoint when html endpoint is empty', async () => {
@@ -167,15 +297,53 @@ test('web_search: falls back to the lite endpoint when html endpoint is empty', 
   const [webSearch] = buildWebTools({ fetchImpl });
   const out = await webSearch.run({ query: 'mdn js', n: 3 });
   assert.ok(out.includes('https://developer.mozilla.org/en-US/docs/Web/JavaScript'));
+  assert.equal(fetchImpl.calls.length, 3); // Bing RSS, DDG HTML, DDG Lite
+});
+
+test('web_search: skips a 202 challenge page and keeps walking the chain', async () => {
+  const fetchImpl = fakeFetch([
+    ['bing.com/search', { status: 202, body: '<html><title>Verifying your browser…</title><div class="anomaly-modal">challenge</div></html>' }],
+    ['duckduckgo.com/html', { body: DDG_HTML }],
+  ]);
+  const [webSearch] = buildWebTools({ fetchImpl });
+  const out = await webSearch.run({ query: 'node fs api' });
+  assert.ok(out.includes('(DuckDuckGo HTML)'));
+  assert.ok(out.includes('https://nodejs.org/api/fs.html'));
   assert.equal(fetchImpl.calls.length, 2);
 });
 
-test('web_search: graceful error when every endpoint fails or is empty', async () => {
-  const fetchImpl = fakeFetch([]);
+test('web_search: reports every provider failure honestly', async () => {
+  const fetchImpl = fakeFetch([
+    ['bing.com/search', { status: 429, body: 'rate limited' }],
+    ['duckduckgo.com', { status: 202, body: '<html><div class="anomaly-modal">challenge</div></html>' }],
+  ]);
   const [webSearch] = buildWebTools({ fetchImpl });
   const out = await webSearch.run({ query: 'anything' });
   assert.match(out, /ERROR: no results/);
-  assert.match(out, /web_fetch/); // nudges the model to the fallback tool
+  assert.match(out, /bing-rss: HTTP 429/);
+  assert.match(out, /ddg-html: HTTP 202/);
+  assert.match(out, /ddg-lite: HTTP 202/);
+  assert.match(out, /BUDDY_SEARXNG_URL/);
+  assert.match(out, /web_fetch/);
+});
+
+test('web_search: caches an identical successful query', async () => {
+  const fetchImpl = fakeFetch([['bing.com/search', { type: 'application/rss+xml', body: BING_RSS }]]);
+  const [webSearch] = buildWebTools({ fetchImpl });
+  const a = await webSearch.run({ query: 'node fs api' });
+  const b = await webSearch.run({ query: '  Node   FS API  ' });
+  assert.equal(a, b);
+  assert.equal(fetchImpl.calls.length, 1);
+});
+
+test('web_search: uses a configured SearXNG instance first', async () => {
+  const fetchImpl = fakeFetch([['searx.example', { type: 'application/json', body: SEARX_JSON }]]);
+  const [webSearch] = buildWebTools({ fetchImpl, searxngUrl: 'https://searx.example/' });
+  const out = await webSearch.run({ query: 'anything' });
+  assert.ok(out.includes('(SearXNG)'));
+  assert.ok(out.includes('https://example.org/a'));
+  assert.equal(fetchImpl.calls.length, 1);
+  assert.ok(fetchImpl.calls[0].startsWith('https://searx.example/search?'));
 });
 
 test('web_search: validates input', async () => {

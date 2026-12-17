@@ -47,7 +47,7 @@ test('checkpoint restore rejects a symlink introduced after snapshot', async (t)
   assert.equal(fs.readFileSync(path.join(outside, 'file'), 'utf8'), 'outside');
 });
 
-test('web and authenticated HTTP requests reject automatic redirects', async () => {
+test('web and authenticated HTTP requests never follow redirects automatically', async () => {
   const { buildWebTools } = await import('../src/tools/web.js');
   const { runHttpRequest } = await import('../src/tools/http.js');
   const modes = [];
@@ -55,5 +55,7 @@ test('web and authenticated HTTP requests reject automatic redirects', async () 
   const tool = buildWebTools({ fetchImpl }).find((x) => x.name === 'web_fetch');
   await tool.run({ url: 'https://example.com/' });
   await runHttpRequest({ url: 'https://example.com/', retries: 0 }, { fetchImpl });
-  assert.deepEqual(modes, ['error', 'error']);
+  // web_fetch follows redirects itself so every hop passes blockedHost();
+  // the authenticated HTTP tool still refuses them outright.
+  assert.deepEqual(modes, ['manual', 'error']);
 });
