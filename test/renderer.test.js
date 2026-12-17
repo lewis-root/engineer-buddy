@@ -28,7 +28,8 @@ test('renderer: first render writes the frame with no erase', () => {
   const out = fakeOut();
   const r = createRenderer({ out, frame: () => ['one', 'two'] });
   r.render();
-  assert.equal(out.writes.join(''), 'one\ntwo');
+  // Explicit CRLF + a leading CR: the frame never relies on ONLCR.
+  assert.equal(out.writes.join(''), '\rone\r\ntwo');
   assert.equal(r.rows, 2);
 });
 
@@ -46,7 +47,7 @@ test('renderer: second render erases exactly the previous frame rows first (v0.6
   r.render();
   const seq = out.writes[1];
   assert.ok(seq.startsWith('\r\x1b[2A\x1b[J'), `got: ${JSON.stringify(seq)}`);
-  assert.ok(seq.endsWith('a\nb\nc!'));
+  assert.ok(seq.endsWith('a\r\nb\r\nc!'));
   assert.equal(r.rows, 3);
 });
 
@@ -98,5 +99,43 @@ test('renderer: erase math matches wrapped multi-row frames (v0.64: coalesced in
   assert.equal(out.writes.length, 2, 'repaint is exactly one write (no blank flash between erase and frame)');
   const seq = out.writes[1];
   assert.ok(seq.startsWith('\r\x1b[4A\x1b[J'), `got: ${JSON.stringify(seq)}`);
-  assert.ok(seq.endsWith(long + '\n' + tail), 'the frame rides the same write as the erase');
+  assert.ok(seq.endsWith(long + '\r\n' + tail), 'the frame rides the same write as the erase');
+});
+
+test('renderer: parks the hardware cursor on the caret cell and erases from there', () => {
+  const out = fakeOut();
+  let lines = ['box', '> ab', 'hint'];
+  const r = createRenderer({ out, frame: () => ({ lines, cursor: { row: 1, col: 4 } }) });
+  r.render();
+  // rows=3, caret row=1 → up 1, then absolute column 5 (1-based)
+  assert.ok(out.writes[0].endsWith('\x1b[1A\x1b[5G'), `got: ${JSON.stringify(out.writes[0])}`);
+  r.render(); // unchanged → no bytes
+  assert.equal(out.writes.length, 1);
+  // A repaint must erase from the caret row, not from the bottom row.
+  lines = ['box', '> abc', 'hint'];
+  r.render();
+  const seq = out.writes[out.writes.length - 1];
+  assert.ok(seq.startsWith('\r\x1b[1A\x1b[J'), `erase must start at the caret row: ${JSON.stringify(seq)}`);
+});
+
+test('renderer: real cursor is shown at the caret and hidden for modal frames', () => {
+  const out = fakeOut();
+  let spec = { lines: ['box', '> ab', 'hint'], cursor: { row: 1, col: 4 } };
+  const r = createRenderer({ out, cursorVisibility: true, frame: () => spec });
+  r.render();
+  assert.ok(out.writes[0].endsWith('\x1b[?25h'), 'the caret frame shows the real cursor');
+  spec = { lines: ['panel'], cursor: null };
+  r.render();
+  assert.ok(out.writes[out.writes.length - 1].endsWith('\x1b[?25l'), 'a modal frame hides it');
+});
+
+test('renderer: resize forces a repaint even when the frame text is unchanged', () => {
+  const out = fakeOut();
+  const r = createRenderer({ out, frame: () => ['box', '> x'] });
+  r.render();
+  r.render(); // unchanged → skipped
+  assert.equal(out.writes.length, 1);
+  r.resize();
+  assert.equal(out.writes.length, 2, 'resize must repaint the unchanged frame');
+  assert.ok(out.writes[1].endsWith('box\r\n> x'));
 });

@@ -16,6 +16,9 @@ export function stripAnsi(s) {
 export function charWidth(ch) {
   const code = ch.codePointAt(0);
   if (code === undefined) return 0;
+  // A CR from an explicit CRLF join is a cursor return, not a cell. Counting it
+  // made rowCount over-measure every frame line by one column.
+  if (code === 0x0d) return 0;
   // CJK Unified Ideographs + extensions, Hiragana/Katakana, Hangul, fullwidth forms
   if (
     (code >= 0x1100 && code <= 0x115f) ||

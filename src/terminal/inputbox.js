@@ -147,33 +147,46 @@ function withCursor(line, ci) {
 //   viewer: null | { open, rows, scroll }   — ctrl+r transcript viewer (v0.31.0)
 //   menu: null | { open, entries, sel }     — double-esc rewind menu (v0.32.0)
 // }
-// Returns string[] — every line guaranteed ≤ W so nothing ever wraps.
-
-export function buildFrame(state, cols) {
-  const W = Math.min(Math.max(cols ?? 80, 34), 100); // total width incl. 2-col indent
+// Returns { lines: string[], cursor: { row, col } | null }. Every line is
+// guaranteed to fit inside the terminal AND to leave the final column free:
+// a line painted at exactly `cols` puts the terminal into wrap-pending state,
+// and the following line feed then consumes a second screen row on terminals
+// that wrap immediately (or that run without ONLCR). The renderer counts
+// screen rows, so that extra row used to desync erase/repaint and scroll the
+// input row out of the box. `cursor` is the 0-based screen row/column of the
+// hardware caret, so the renderer can park the real cursor inside the input.
+export function layoutFrame(state, cols) {
+  const termCols = Math.max(20, Math.floor(Number(cols) || 80));
+  const W = Math.min(termCols - 1, 100); // total width incl. 2-col indent
 
   // ── transcript viewer (ctrl+r, v0.31.0) ── replaces the whole frame: the
   // session's scrollback in a scrollable panel; the spin timer repaints it so
   // a running turn live-tails while you browse.
   if (state.viewer?.open) {
-    return buildTranscriptPanel({
-      lines: state.transcript || [],
-      cols: W,
-      rows: state.viewer.rows,
-      scroll: state.viewer.scroll,
-      busy: state.busy,
-      tick: state.tick || 0,
-    });
+    return {
+      lines: buildTranscriptPanel({
+        lines: state.transcript || [],
+        cols: W,
+        rows: state.viewer.rows,
+        scroll: state.viewer.scroll,
+        busy: state.busy,
+        tick: state.tick || 0,
+      }),
+      cursor: null,
+    };
   }
 
   // ── rewind menu (double-esc, v0.32.0) ── replaces the whole frame: the
   // checkpoint list over the box; the spin timer repaints it like the viewer.
   if (state.menu?.open) {
-    return buildRewindMenu({
-      entries: state.menu.entries || [],
-      sel: state.menu.sel,
-      cols: W,
-    });
+    return {
+      lines: buildRewindMenu({
+        entries: state.menu.entries || [],
+        sel: state.menu.sel,
+        cols: W,
+      }),
+      cursor: null,
+    };
   }
 
   const CW = W - 6;  // inner width between `│ ` and ` │`
@@ -205,11 +218,14 @@ export function buildFrame(state, cols) {
 
   // ── input box ──
   lines.push(border('╭', '╮'));
+  const inputTop = lines.length; // first screen row of the input content
 
   let shown;
+  let cursorInfo = null;
   if (state.text === '') {
     const ph = truncateAnsi(c.dim(c.gray(String(state.placeholder ?? ''))), Math.max(1, TW - 2));
     shown = [ph + cursorBlock('')];
+    cursorInfo = { row: inputTop, col: 6 + strWidth(ph) };
   } else {
     // v0.33.0: newline-aware wrap + cursor mapping. wrapContent splits on \n,
     // but a \n costs one INDEX while occupying ZERO columns — the old loop
@@ -232,19 +248,33 @@ export function buildFrame(state, cols) {
     for (let i = 0; i < caretLine && i < perLine.length; i++) before += perLine[i].length;
     const segRows = perLine[Math.min(caretLine, perLine.length - 1)] ?? [''];
     const segStart = starts[Math.min(caretLine, starts.length - 1)];
-    const segEnd = caretLine + 1 < starts.length ? starts[caretLine + 1] - 1 : state.text.length;
     const caretVis = strWidth(state.text.slice(segStart, segStart + caretCol)); // visual column of the caret
     let li = before;
     let ci = caretVis;
+    let caretRowWidth = 0;
+    let caretRowText = '';
     let acc = 0; // visible columns consumed by earlier rows of the caret's line
     for (let rr = 0; rr < segRows.length; rr++) {
       const wLen = strWidth(segRows[rr]);
       if (caretVis <= wLen || rr === segRows.length - 1) {
         li = before + rr;
         ci = Math.max(0, Math.min(caretVis - acc, wLen));
+        caretRowWidth = wLen;
+        caretRowText = segRows[rr];
         break;
       }
       acc += wLen;
+    }
+    // A caret at the end of a full row used to append an inverse block past
+    // TW, making the row one column too wide (the trailing │ was clipped).
+    // Park the block on the last character cell instead, like a block cursor.
+    if (ci >= caretRowWidth && caretRowWidth >= TW) {
+      ci = 0;
+      for (const ch of Array.from(caretRowText)) {
+        const cw = charWidth(ch);
+        if (ci + cw > TW - 1) break;
+        ci += cw;
+      }
     }
     const total = wrapped.length;
     let windowStart = 0;
@@ -252,6 +282,7 @@ export function buildFrame(state, cols) {
     const win = wrapped.slice(windowStart, windowStart + 8);
     const liRel = li - windowStart;
     shown = win.map((l, i) => (i !== liRel ? l : withCursor(l, ci)));
+    cursorInfo = { row: inputTop + liRel, col: 6 + ci };
   }
 
   shown.forEach((cl, i) => {
@@ -300,7 +331,14 @@ export function buildFrame(state, cols) {
   }
 
   // never let a line wrap — the ghost-box killer
-  return lines.map((l) => (strWidth(l) > W ? truncateAnsi(l, W) : l));
+  const out = lines.map((l) => (strWidth(l) > W ? truncateAnsi(l, W) : l));
+  if (cursorInfo) cursorInfo.col = Math.max(0, Math.min(cursorInfo.col, W - 1));
+  return { lines: out, cursor: cursorInfo };
+}
+
+/** The frame lines alone (back-compat callers and tests). */
+export function buildFrame(state, cols) {
+  return layoutFrame(state, cols).lines;
 }
 
 // ── The box ──────────────────────────────────────────────────────────────────
@@ -384,8 +422,11 @@ export function createInputBox({
     if (!renderer) {
       renderer = createRenderer({
         out: outOverride || process.stdout,
-        frame: (cols0) => buildFrame(frameState(), Math.min(Math.max(cols0 ?? 80, 34), 100)),
+        // layoutFrame caps itself (cols-1) and returns the caret cell, so the
+        // renderer can park the hardware cursor inside the input.
+        frame: (cols0) => layoutFrame(frameState(), cols0 ?? 80),
         onPrint: pushTranscript, // v0.31.0: capture every scrollback byte for ctrl+r
+        cursorVisibility: true, // NO_COLOR has no inverse block; the real caret is the cue
       });
     }
     return renderer;
@@ -709,7 +750,10 @@ export function createInputBox({
     handlers.close?.();
   }
 
-  function onResize() { if (mode !== 'closed') ensureRenderer().render(); }
+  // A resize invalidates the renderer's row model (the terminal may reflow or
+  // scroll the frame). Force a full erase+repaint instead of letting the
+  // unchanged-frame skip leave a stale/ghosted input box behind.
+  function onResize() { if (mode !== 'closed') ensureRenderer().resize(); }
 
   const rl = {
     prompt() { redraw(); },
@@ -802,10 +846,6 @@ export function createInputBox({
     };
     renderer = null;
     ensureRenderer(rout);
-    // hide the hardware cursor BEFORE the first paint (v0.64.0): after it, the
-    // first frame rendered with the real cursor visible — a one-blink ghost at
-    // the box edge on every session start.
-    rout.write('\x1b[?25l');
     // print-above: ALL stdout writes route through the renderer, which erases
     // the frame, prints the content, and re-anchors the frame below it
     const patched = function patchedWrite(chunk, ...rest) {

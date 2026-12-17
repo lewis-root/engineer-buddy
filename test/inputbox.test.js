@@ -1,7 +1,8 @@
 // Tests for the zero-dependency Claude Code-style input box (inputbox.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { charWidth, strWidth, wrapContent, applyKey, filterCommands, buildFrame, createInputBox } from '../src/terminal/inputbox.js';
+import { execFileSync } from 'node:child_process';
+import { charWidth, strWidth, wrapContent, applyKey, filterCommands, buildFrame, layoutFrame, createInputBox } from '../src/terminal/inputbox.js';
 
 test('charWidth: CJK ideographs are double width', () => {
   assert.equal(charWidth('中'), 2);
@@ -216,4 +217,57 @@ test('buildFrame: palette popup renders above the box with items and description
 test('buildFrame: CJK text is measured double-width and never overflows', () => {
   const lines = buildFrame({ ...BASE_STATE, text: '修'.repeat(120), cursor: 120 }, 50);
   for (const l of lines) assert.ok(strWidth(l) <= 50, `line too wide: ${strWidth(l)}`);
+});
+
+// ── v0.69.9 input-box visibility ────────────────────────────────────────────
+// A frame line painted at exactly `cols` leaves the terminal wrap-pending; the
+// next LF then consumes a second screen row on immediate-wrap / OPOST-off
+// terminals, which desynced the erase math and scrolled the input row away.
+
+test('buildFrame: every line leaves the final terminal column free', () => {
+  for (const cols of [20, 30, 34, 50, 80, 100]) {
+    const lines = buildFrame({ ...BASE_STATE, text: 'x'.repeat(300), cursor: 300 }, cols);
+    for (const l of lines) {
+      assert.ok(strWidth(l) <= cols - 1, `cols=${cols}: width ${strWidth(l)} fills the terminal`);
+    }
+  }
+});
+
+test('layoutFrame: reports the caret cell inside the input box', () => {
+  for (const [text, cursor] of [['', 0], ['a', 1], ['abc', 1], ['x'.repeat(300), 300]]) {
+    const { lines, cursor: caret } = layoutFrame({ ...BASE_STATE, text, cursor }, 80);
+    assert.ok(caret, 'a caret cell must be reported');
+    assert.ok(caret.row > 0 && caret.row < lines.length - 1, `caret row ${caret.row} must be inside the box`);
+    assert.ok(caret.col > 0 && caret.col < 80, `caret column ${caret.col} must be inside the terminal`);
+    // The inverse block only exists when color is enabled (the test sandbox
+    // sets NO_COLOR=1); the color-forced fixture below pins the exact cell.
+    const line = lines[caret.row];
+    const m = /\x1b\[7m([\s\S]*?)\x1b\[0m/.exec(line);
+    if (m) assert.equal(strWidth(line.slice(0, m.index)), caret.col, 'caret column matches the painted block');
+  }
+});
+
+test('layoutFrame: the reported caret cell is the painted inverse block (color on)', () => {
+  execFileSync(process.execPath, [new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url).pathname, 'cell'], {
+    stdio: 'inherit',
+    env: { ...process.env, NO_COLOR: '', FORCE_COLOR: '1' },
+  });
+});
+
+test('layoutFrame: caret at the end of a full row keeps the right border', () => {
+  const cols = 80;
+  const text = 'x'.repeat(71); // TW at cols=80 (W=79)
+  const { lines, cursor } = layoutFrame({ ...BASE_STATE, text, cursor: text.length }, cols);
+  for (const l of lines) assert.ok(strWidth(l) <= cols - 1, `line too wide: ${strWidth(l)}`);
+  const plain = lines[cursor.row].replace(/\x1b\[[0-9;]*m/g, '');
+  assert.ok(plain.endsWith('│'), `the input row lost its right border: ${JSON.stringify(plain)}`);
+});
+
+test('layoutFrame: caret at the end of a full CJK row keeps the right border', () => {
+  const cols = 79; // W=78, TW=70 = 35 wide chars
+  const text = '中'.repeat(35);
+  const { lines, cursor } = layoutFrame({ ...BASE_STATE, text, cursor: text.length }, cols);
+  for (const l of lines) assert.ok(strWidth(l) <= cols - 1, `line too wide: ${strWidth(l)}`);
+  const plain = lines[cursor.row].replace(/\x1b\[[0-9;]*m/g, '');
+  assert.ok(plain.endsWith('│'), `the input row lost its right border: ${JSON.stringify(plain)}`);
 });

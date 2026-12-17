@@ -302,7 +302,8 @@ test('renderer: render() coalesces erase + frame into exactly ONE write', () => 
   const r = createRenderer({ out, frame: () => frameText });
   r.render(); // first paint: nothing on screen yet, so no erase — just the frame
   assert.equal(out.writes.length, 1);
-  assert.equal(out.writes[0], 'line one\nline two');
+  // leading CR anchors the frame at column 0; explicit CRLF keeps the rows aligned
+  assert.equal(out.writes[0], '\rline one\r\nline two');
   // an unchanged frame costs ZERO bytes — the spinner tick of a static box no longer repaints
   r.render();
   assert.equal(out.writes.length, 1);
@@ -311,7 +312,7 @@ test('renderer: render() coalesces erase + frame into exactly ONE write', () => 
   assert.equal(out.writes.length, 2);
   assert.ok(out.writes[1].startsWith('\r'));
   assert.ok(out.writes[1].includes('\x1b[J'));
-  assert.ok(out.writes[1].endsWith('line one\nline two!'));
+  assert.ok(out.writes[1].endsWith('line one\r\nline two!'));
 });
 
 test('renderer: print() coalesces erase + content + re-anchored frame into ONE write', () => {

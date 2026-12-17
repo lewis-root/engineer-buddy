@@ -35,44 +35,85 @@
 
 import { rowCount } from './text.js';
 
-export function createRenderer({ out, frame = null, onPrint = null } = {}) {
-  let frameRows = 0;   // screen rows currently occupied by the dynamic frame
+export function createRenderer({ out, frame = null, onPrint = null, cursorVisibility = false } = {}) {
+  let frameRows = 0;    // screen rows currently occupied by the dynamic frame
+  let cursorRow = 0;    // screen row (from the frame top) the hardware cursor sits on
   let closed = false;
-  let pending = '';    // partial line held until a newline arrives
+  let pending = '';     // partial line held until a newline arrives
   let lastFrame = null; // last frame text actually painted (skip identical repaints)
+  let lastCursor = null; // caret signature, so a caret-only change still repaints
 
   const cols = () => Math.max(20, (out.columns ?? process.stdout?.columns) || 80);
 
-  /** The erase sequence for the CURRENT frame (caller owns frameRows state). */
+  // Frame lines are joined with an explicit CRLF. Relying on the terminal's
+  // ONLCR translation made the frame depend on output post-processing; with
+  // OPOST off (some raw-mode PTYs) every LF left the cursor in the previous
+  // column, so the box staircased. The CR is zero-width (text.js), so the
+  // screen-row math below still sees one row per line.
+  const joinFrame = (lines) => lines.join('\r\n');
+
+  /** The frame callback may return string[] (legacy) or { lines, cursor }. */
+  function nextFrame() {
+    const spec = typeof frame === 'function' ? frame(cols()) : null;
+    if (Array.isArray(spec)) return { lines: spec, cursor: null };
+    if (spec && Array.isArray(spec.lines)) return { lines: spec.lines, cursor: spec.cursor || null };
+    return { lines: [], cursor: null };
+  }
+
+  /** The erase sequence for the CURRENT frame, starting at the real cursor. */
   function eraseSeq() {
     if (frameRows <= 0) return '';
-    // cursor sits somewhere on the LAST row of the frame
     let s = '\r';                                           // column 1
-    if (frameRows > 1) s += `\x1b[${frameRows - 1}A`;       // up to frame top
+    if (cursorRow > 0) s += `\x1b[${cursorRow}A`;           // up to frame top
     s += '\x1b[J';                                          // erase down
     return s;
   }
 
+  /** Move the hardware cursor from the frame's last row to the caret cell. */
+  function cursorSeq(cursor, rows) {
+    if (!cursor) return '';
+    const row = Math.max(0, Math.min(Number(cursor.row) || 0, rows - 1));
+    const col = Math.max(0, Number(cursor.col) || 0);
+    const up = Math.max(0, rows - 1 - row);
+    let s = up > 0 ? `\x1b[${up}A` : '';
+    s += `\x1b[${col + 1}G`;                                // absolute column
+    return s;
+  }
+
+  // The inverse block is the only caret when color is on, but it disappears
+  // with NO_COLOR — show the real cursor on the caret then, and hide it for
+  // modal panels (viewer/rewind) that have no input caret.
+  const visSeq = (cursor) => (cursorVisibility ? (cursor ? '\x1b[?25h' : '\x1b[?25l') : '');
+
   function resetFrameState() {
     frameRows = 0;
+    cursorRow = 0;
     lastFrame = null;
+    lastCursor = null;
   }
 
   /** Re-render the dynamic region in place (state changed). ONE write. */
-  function render() {
+  function render(force = false) {
     if (closed || typeof frame !== 'function') return;
-    const lines = frame(cols());
-    if (!Array.isArray(lines) || lines.length === 0) {
+    const { lines, cursor } = nextFrame();
+    if (lines.length === 0) {
       // frame vanished (empty box) — erase what is on screen, paint nothing
-      if (frameRows > 0) out.write(eraseSeq());
+      if (frameRows > 0) out.write(eraseSeq() + visSeq(null));
       resetFrameState();
       return;
     }
-    const text = lines.join('\n');
-    if (text === lastFrame && frameRows > 0) return; // identical frame — zero bytes
-    out.write(eraseSeq() + text); // ONE write: the terminal never sees the blank
-    frameRows = rowCount(text, cols());
+    const text = joinFrame(lines);
+    const cursorKey = cursor ? `${cursor.row},${cursor.col}` : 'none';
+    if (!force && text === lastFrame && cursorKey === lastCursor && frameRows > 0) return; // identical frame — zero bytes
+    const rows = rowCount(text, cols());
+    const move = cursorSeq(cursor, rows);
+    // No previous frame: still anchor at column 0 — the preceding print may
+    // have ended with LF alone on an OPOST-off terminal.
+    out.write((frameRows > 0 ? eraseSeq() : '\r') + text + move + visSeq(cursor)); // ONE write: the terminal never sees the blank
+    frameRows = rows;
+    cursorRow = cursor ? Math.max(0, Math.min(Number(cursor.row) || 0, rows - 1)) : rows - 1;
     lastFrame = text;
+    lastCursor = cursorKey;
   }
 
   /** Static content: printed above the frame, which is re-anchored below.
@@ -87,16 +128,19 @@ export function createRenderer({ out, frame = null, onPrint = null } = {}) {
     try { onPrint?.(text); } catch { /* capture is best-effort */ }
     // ONE write: erase + static content + re-anchored frame. Separating these
     // into three writes made every printed line blink the whole bottom block.
-    let buf = eraseSeq();
+    let buf = frameRows > 0 ? eraseSeq() : '';
     resetFrameState();
     buf += text.endsWith('\n') ? text : text + '\n';
     if (typeof frame === 'function') {
-      const lines = frame(cols());
-      if (Array.isArray(lines) && lines.length > 0) {
-        const t = lines.join('\n');
-        buf += t;
-        frameRows = rowCount(t, cols());
+      const { lines, cursor } = nextFrame();
+      if (lines.length > 0) {
+        const t = joinFrame(lines);
+        const rows = rowCount(t, cols());
+        buf += '\r' + t + cursorSeq(cursor, rows) + visSeq(cursor); // re-anchor at column 0
+        frameRows = rows;
+        cursorRow = cursor ? Math.max(0, Math.min(Number(cursor.row) || 0, rows - 1)) : rows - 1;
         lastFrame = t;
+        lastCursor = cursor ? `${cursor.row},${cursor.col}` : 'none';
       }
     }
     out.write(buf);
@@ -108,6 +152,12 @@ export function createRenderer({ out, frame = null, onPrint = null } = {}) {
     if (frameRows > 0) out.write(eraseSeq());
     resetFrameState();
     pending = '';
+  }
+
+  /** A resize invalidates the row model — erase and repaint even if unchanged. */
+  function resize() {
+    if (closed || typeof frame !== 'function') return;
+    render(true);
   }
 
   /** Leave the TUI: erase frame, restore the terminal cursor. */
@@ -124,6 +174,7 @@ export function createRenderer({ out, frame = null, onPrint = null } = {}) {
     render,
     print,
     clear,
+    resize,
     close,
     get rows() { return frameRows; },
   };

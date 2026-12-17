@@ -123,7 +123,10 @@ function truncateVisible(s, max) {
  *  the banner on <80-col terminals in v0.5.0. */
 export function box(rows, { width = null, color = null, pad = 1, maxWidth = null } = {}) {
   const paint = color || ((x) => x);
-  const termCap = Math.max(30, (process.stdout.columns || 80) - 4); // 2-space indent + 2-col margin
+  // Leave the final terminal column free (box width = cap + 4). A border
+  // painted at exactly `columns` enters wrap-pending; the following newline
+  // then costs two rows on terminals that wrap immediately.
+  const termCap = Math.max(12, (process.stdout.columns || 80) - 5);
   const cap = Math.min(maxWidth ?? Infinity, termCap);
   const fitted = rows.map((r) => truncateVisible(r, Math.max(10, cap - pad * 2)));
   const inner = Math.max(width ?? 0, ...fitted.map((r) => visibleLen(r))) + pad * 2;
