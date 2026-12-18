@@ -279,7 +279,7 @@ describe('ops list + previews', () => {
 
 describe('worktree isolation', () => {
   test('slug + branch shapes', () => {
-    const s = worktreeSlug(new Date('2026-10-27T11:45:03Z'), 'f218ba3abc');
+    const s = worktreeSlug(new Date(2026, 9, 27, 11, 45, 3), 'f218ba3abc');
     assert.match(s, /^\d{8}-\d{6}-f218ba3$/);
     assert.equal(worktreeBranch(s), `buddy/${s}`);
     assert.match(worktreePath('/repo', s), /\.buddy\/worktrees\/20261027-114503-f218ba3$/);

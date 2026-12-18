@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test --test-concurrency=4",
+    "test": "node --import ./test/setup.mjs --test --test-concurrency=4",
     "doctor": "node src/index.js doctor"
   },
   "keywords": [

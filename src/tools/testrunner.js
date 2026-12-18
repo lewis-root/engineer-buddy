@@ -110,6 +110,9 @@ export function buildCommand(runner, { file = null, name = null, rerunFiles = nu
 
 /** Parse runner output into a structured result. Pure. */
 export function parseResults(kind, stdout, { durationMs = 0, timedOut = false, code = 0 } = {}) {
+  // A caller may run with FORCE_COLOR (or a child may emit SGR despite NO_COLOR);
+  // parse the plain text so the summary never collapses to "? run · ? passed".
+  const text = String(stdout || '').replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
   const out = { ok: false, total: null, passed: null, failed: null, skipped: null, durationMs, timedOut, failures: [], kind };
   if (timedOut) {
     out.timedOut = true;
@@ -120,7 +123,7 @@ export function parseResults(kind, stdout, { durationMs = 0, timedOut = false, c
     // Two dialects: spec (TTY) prints "ℹ tests 2", TAP (piped — our case,
     // spawnSync captures through a pipe) prints "# tests 2".
     const num = (key) => {
-      const m = new RegExp(`^(?:ℹ|#) ${key} (\\d+)`, 'm').exec(stdout);
+      const m = new RegExp(`^(?:ℹ|#) ${key} (\\d+)`, 'm').exec(text);
       return m ? Number(m[1]) : null;
     };
     out.total = num('tests');
@@ -130,14 +133,14 @@ export function parseResults(kind, stdout, { durationMs = 0, timedOut = false, c
     // spec format: "✖ name (1.2ms)" (excluding the "failing tests:" header
     // line) · TAP fallback: "not ok N - name"
     const seen = new Set();
-    for (const m of stdout.matchAll(/^✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm)) {
+    for (const m of text.matchAll(/^✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm)) {
       if (!seen.has(m[1])) {
         seen.add(m[1]);
         out.failures.push({ name: m[1] });
       }
     }
     if (!out.failures.length) {
-      for (const m of stdout.matchAll(/^not ok \d+ - (.+)$/gm)) {
+      for (const m of text.matchAll(/^not ok \d+ - (.+)$/gm)) {
         if (!seen.has(m[1])) {
           seen.add(m[1]);
           out.failures.push({ name: m[1] });
@@ -153,7 +156,7 @@ export function parseResults(kind, stdout, { durationMs = 0, timedOut = false, c
   if (kind === 'pytest') {
     // Parse each count independently: successful runs have no "failed" field,
     // and pytest can reorder summary counts or report collection errors.
-    const summary = stdout.split('\n').findLast((line) => /\bin [\d.]+s/.test(line)) || '';
+    const summary = text.split('\n').findLast((line) => /\bin [\d.]+s/.test(line)) || '';
     const count = (label) => {
       const m = new RegExp(`(\\d+) ${label}\\b`).exec(summary);
       return m ? Number(m[1]) : 0;
@@ -164,14 +167,14 @@ export function parseResults(kind, stdout, { durationMs = 0, timedOut = false, c
       out.skipped = count('skipped');
       out.total = out.failed + out.passed + out.skipped;
     }
-    for (const f of stdout.matchAll(/^FAILED (.+)$/gm)) out.failures.push({ name: f[1] });
+    for (const f of text.matchAll(/^FAILED (.+)$/gm)) out.failures.push({ name: f[1] });
     out.ok = code === 0 && out.failed === 0;
     out.summary = out.total !== null ? `tests: ${out.total} run · ${out.passed} passed · ${out.failed} failed · ${out.skipped} skipped (${(durationMs / 1000).toFixed(1)}s)` : `pytest ${out.ok ? 'passed' : `FAILED (exit ${code})`}`;
     if (out.total !== null && code !== 0 && out.failed === 0) out.summary += ` — runner exited with code ${code}`;
     return out;
   }
   if (kind === 'go') {
-    for (const f of stdout.matchAll(/^--- FAIL: (\S+)/gm)) out.failures.push({ name: f[1] });
+    for (const f of text.matchAll(/^--- FAIL: (\S+)/gm)) out.failures.push({ name: f[1] });
     out.ok = code === 0;
     out.failed = out.failures.length;
     out.summary = out.ok ? `go test OK (${(durationMs / 1000).toFixed(1)}s)` : `go test FAILED — ${out.failures.length} failing (${(durationMs / 1000).toFixed(1)}s)`;

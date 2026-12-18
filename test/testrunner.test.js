@@ -186,6 +186,15 @@ test('testrunner: the tool is registered in buildLocalTools (source + registry)'
 });
 
 
+test('testrunner: parseResults ignores ANSI color from a forced-color child', () => {
+  const colored = '\x1b[34mℹ tests 1\x1b[39m\n\x1b[34mℹ pass 1\x1b[39m\n\x1b[34mℹ fail 0\x1b[39m\n';
+  const r = parseResults('node', colored, { durationMs: 5, code: 0 });
+  assert.equal(r.total, 1);
+  assert.equal(r.passed, 1);
+  assert.equal(r.failed, 0);
+  assert.match(r.summary, /tests: 1 run · 1 passed · 0 failed/);
+});
+
 test('testrunner: accurate exit status and pytest successful summaries', () => {
   const py = parseResults('pytest', '2 passed, 1 skipped in 0.42s', { code: 0 });
   assert.equal(py.ok, true);

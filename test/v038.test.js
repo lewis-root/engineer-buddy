@@ -197,13 +197,17 @@ test('runBash + sandbox: HOME lands in the sandbox dir, flags flow, marker env s
   assert.equal(marker.stdout.trim(), '1');
 });
 
-test('runBash + sandbox: DNS fails fast inside the namespace (network is OFF)', { skip: LIVE_CAP.ok ? false : 'namespace sandbox unavailable on this machine' }, async () => {
-  const ctx = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 0 }) });
+test('runBash + sandbox: network egress fails fast inside the namespace (network is OFF)', { skip: LIVE_CAP.ok ? false : 'namespace sandbox unavailable on this machine' }, async () => {
+  const root = tmpRoot();
+  // getent can still answer through a host resolver Unix socket, which is not
+  // a network path. Probe TCP egress instead: the namespace has no route.
+  fs.writeFileSync(path.join(root, 'probe.js'), "const s=require('net').connect(80,'1.1.1.1');s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(2),2000);");
+  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
   ctx.enabled = true;
   const t0 = Date.now();
-  const r = await runBash('getent hosts example.com', { cwd: os.tmpdir(), sandbox: ctx.spawnOverrides(), timeoutMs: 30000 });
-  assert.equal(r.ok, false, 'getent must fail with no network');
-  assert.ok(r.durationMs < 5000, `DNS must fail instantly, not hang (took ${r.durationMs}ms)`);
+  const r = await runBash('node probe.js', { cwd: root, sandbox: ctx.spawnOverrides(), timeoutMs: 30000 });
+  assert.notEqual(r.code, 0, 'TCP egress must fail with no network');
+  assert.ok(r.durationMs < 5000, `network must fail fast, not hang (took ${r.durationMs}ms)`);
 });
 
 test('runBash + sandbox: local work still runs — node executes, files map to the real user', { skip: LIVE_CAP.ok ? false : 'namespace sandbox unavailable on this machine' }, async () => {
@@ -267,7 +271,7 @@ test('bash tool run: observation carries the sandbox tag only when the sandbox b
   ctx.enabled = true;
   const on = await bash.run({ command: 'node --version' });
   assert.match(on, /^\[?\]?exit 0/);
-  assert.match(on, /\[sandbox: net off · home restricted\]/);
+  assert.match(on, /\[sandbox: (?:workspace-write|workspace-read) · net off · home restricted\]/);
   assert.match(on, /v\d+\./);
 });
 
