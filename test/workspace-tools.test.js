@@ -74,7 +74,7 @@ test('environment context: real date, timezone, roots and sandbox state', () => 
   assert.match(env, /Timezone: UTC/);
   assert.match(env, new RegExp(`Working directory: ${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   assert.match(env, /other\/ → .*\(ro\)/);
-  assert.match(env, /Sandbox: ON · bwrap · network off · writes confined/);
+  assert.match(env, /Sandbox: workspace-write · bwrap · network off · writes confined/);
   assert.match(env, /Buddy version: 9\.9\.9/);
   assert.match(env, /Registered tools: 42/);
   assert.match(env, /workspace_add/);
@@ -98,7 +98,7 @@ test('harness_inspect: reports the real tool surface, mounts and lessons', async
   assert.match(out, /bash \[risky\]/);
   assert.match(out, /Skills \(1\): review/);
   assert.match(out, /other\/ → .*\(rw\)/);
-  assert.match(out, /Sandbox: ON \(bwrap\)/);
+  assert.match(out, /Sandbox: workspace-write \(bwrap\)/);
 });
 
 test('harness_propose: validates, backs up and writes a durable harness edit', async () => {
@@ -109,4 +109,23 @@ test('harness_propose: validates, backs up and writes a durable harness edit', a
   assert.equal(fs.readFileSync(path.join(root, '.buddy', 'harness', 'tool_guidance.md'), 'utf8'), 'Prefer the smallest tool that proves the point.\n');
   const bad = await tools.harness_propose.run({ path: '../escape.md', content: 'x' });
   assert.match(bad, /proposal rejected/);
+});
+
+test('cross-root: test and git tools accept an alias root', async () => {
+  const main = tmp();
+  const other = tmp();
+  fs.mkdirSync(path.join(other, 'test'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'test', 'sample.test.js'), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('sample', () => assert.equal(1, 1));\n");
+  const { tools } = toolsFor(main);
+  await tools.workspace_add.run({ path: other, alias: 'other', mode: 'ro' });
+
+  const tested = await tools.test.run({ root: 'other' });
+  assert.match(tested, /tests: 1 run · 1 passed/);
+
+  const { spawnSync } = await import('node:child_process');
+  spawnSync('git', ['init', '-q'], { cwd: other });
+  spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '-A'], { cwd: other });
+  spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init'], { cwd: other });
+  const status = await tools.git.run({ op: 'status', root: 'other' });
+  assert.match(status, /master|main|working tree clean/);
 });

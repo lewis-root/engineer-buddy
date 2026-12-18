@@ -703,23 +703,27 @@ export function gitWriteOp(root, op, a = {}) {
 }
 
 /** Registry-ready tool def. Same contract as buildGitTool. */
-export function buildGitWriteTool({ root = process.cwd(), maxCalls = 8 } = {}) {
+export function buildGitWriteTool({ root = process.cwd(), maxCalls = 8, scope = null } = {}) {
+  const resolveRoot = (alias) => {
+    if (!alias || !scope) return root;
+    try { return scope.resolveCwd(String(alias)); } catch { return root; }
+  };
   return {
     name: 'git_write',
     description:
       'GATED git writes: stage, unstage, commit (generate:true drafts a conventional message from the staged diff + Co-Authored-By), branch, checkout, merge, rebase (+continue), abort, stash, unstash, restore (discard!), tag, conflicts (read-only report), push (plain, never force), pr (branch → stage → commit → push → the gh pr_create handoff). Every mutating op asks the user first with a preview of exactly what happens; merge/rebase conflicts come back as ours/base/theirs hunks — edit the files, stage, then commit (merge) or rebase_continue.',
     args:
-      '{"op":"commit","generate":true,"all":true}  ·  {"op":"pr","branch":"fix/x","base":"main"}  ·  {"op":"push"}  ·  {"op":"stage","paths":["src/app.js"]}  ·  {"op":"conflicts"}',
+      '{"op":"commit","generate":true,"all":true}  ·  {"op":"pr","branch":"fix/x","base":"main"}  ·  {"op":"push"}  ·  {"op":"stage","paths":["src/app.js"]}  ·  {"op":"conflicts"}  ·  {"root":"alias"}',
     maxCalls,
     riskyWhen: (a) => !READ_OPS.has(String(a?.op || '')),
     render: (a) => `git_write ${a?.op || '?'}${firstTarget(a) ? ` ${firstTarget(a)}` : ''}`,
     preview: (a) => {
       try {
-        return previewFor(root, String(a?.op || ''), a || {});
+        return previewFor(resolveRoot(root, a?.root), String(a?.op || ''), a || {});
       } catch {
         return null; // a broken preview must never block the gate
       }
     },
-    run: async (a = {}) => gitWriteOp(root, String(a?.op || ''), a),
+    run: async (a = {}) => gitWriteOp(resolveRoot(root, a?.root), String(a?.op || ''), a),
   };
 }

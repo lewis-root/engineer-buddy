@@ -66,15 +66,21 @@ export function gitOp(root, op, args = {}, { maxChars = 6000 } = {}) {
 }
 
 /** Registry-ready tool def. */
-export function buildGitTool({ root = process.cwd(), maxCalls = 8 } = {}) {
+export function buildGitTool({ root = process.cwd(), maxCalls = 8, scope = null } = {}) {
   return {
     name: 'git',
     description:
       'READ-ONLY git in one tool: status, diff (stat), diff_patch, log, blame, branch, show. Parsed and capped — no shell soup. Write ops (commit/merge/…) live in the git_write tool, which previews and asks first.',
-    args: '{"op":"diff","path":"src/app.js"}  ·  {"op":"log","count":20}  ·  {"op":"blame","path":"src/app.js"}',
+    args: '{"op":"diff","path":"src/app.js"}  ·  {"op":"log","count":20}  ·  {"op":"blame","path":"src/app.js"}  ·  {"op":"status","root":"alias"}',
     maxCalls,
     render: (a) => `git ${a?.op || '?'}${a?.path ? ` ${a.path}` : ''}${a?.ref ? ` ${a.ref}` : ''}`,
-    run: async ({ op = 'status', ...rest } = {}) => gitOp(root, String(op), rest),
+    run: async ({ op = 'status', root: rootArg = null, ...rest } = {}) => {
+      let runRoot = root;
+      if (rootArg && scope) {
+        try { runRoot = scope.resolveCwd(String(rootArg)); } catch (e) { return `ERROR: ${e.message}`; }
+      }
+      return gitOp(runRoot, String(op), rest);
+    },
   };
 }
 

@@ -35,6 +35,9 @@ import { selectSupervisorCapabilities, discoverSupervisorCapabilities } from './
 import { createBuiltinCapabilityRegistry, CAPABILITY_SCHEMA_VERSION } from './capabilities/registry.js';
 import { inspectCapabilityFiles } from './capabilities/local-inspection.js';
 import { discoverLocalCapabilityMetadata } from './capabilities/local-discovery.js';
+import { buildRuntimeCapabilities, renderRuntimeManifest } from './capabilities/runtime.js';
+import { runSelfAudit, renderSelfAudit } from './selfaudit.js';
+import { scaffoldUserTool } from './toolsmith.js';
 import { cmdUpdate } from './update.js';
 import { runDiscovery, applyDiscoveries, verifyDiscoveredProvider } from './inference/discovery/index.js';
 import { DISCOVERY_SOURCES } from './inference/discovery/sources.js';
@@ -83,8 +86,13 @@ Local coding agent (Buddy Code — like Claude Code, in your terminal):
                                         --resume-in-progress resets interrupted items to pending;
                                         use only after the previous run has stopped.
   engineer-buddy supervise "task"       experimental OpenHands supervisor (see docs/openhands-supervisor.md)
-  engineer-buddy capabilities [--category NAME]
-                                        curated metadata only; not readiness or authorization
+  engineer-buddy capabilities [--category NAME] [--runtime]
+                                        curated metadata + live runtime manifest
+                                        (tools, roots, sandbox, date, limits)
+  engineer-buddy self-audit [--json]    evidence-backed gaps; no edits
+  engineer-buddy toolsmith <name> [--install]
+                                        scaffold a user tool (staged by default;
+                                        --install runs its test first)
   engineer-buddy watch [--json]         watch the workspace (v0.60.0): coalesced change rows
                                         (path + kind — facts only, files are never read);
                                         --debounce ms / --max-events n tune the bounds; Ctrl+C stops
@@ -117,7 +125,7 @@ GitHub skills (CI):
   engineer-buddy dep-audit     --repo OWNER/NAME [--dry-run] --repo-dir PATH
   engineer-buddy triage        --repo OWNER/NAME --issue N [--dry-run] [--repo-dir PATH]
   engineer-buddy release-notes --repo OWNER/NAME [--since TAG] [--dry-run] [--post-issue N]
-  engineer-buddy doctor
+  engineer-buddy doctor [--json] [--dir PATH]
   engineer-buddy providers [list|show|enable|disable|key|clear-key|verify|probe]
                                         unified free-inference registry: status, auth,
                                         quotas, models, live probes; keys go in on
@@ -344,10 +352,11 @@ async function cmdReleaseNotes(argv) {
 }
 
 async function cmdDoctor(argv) {
-  const { values } = parseArgs({ args: argv, options: { config: { type: 'string' } } });
+  const { values } = parseArgs({ args: argv, options: { config: { type: 'string' }, json: { type: 'boolean', default: false }, dir: { type: 'string' } } });
   const cfg = loadConfig({ file: values.config });
+  const root = path.resolve(values.dir || process.cwd());
   const router = buildRouter(cfg);
-  console.error(`Engineer Buddy doctor — probing ${router.order.length} keyless gateways…\n`);
+  if (!values.json) console.error(`Engineer Buddy doctor — probing ${router.order.length} keyless gateways…\n`);
   const rows = [];
   for (const name of router.order) {
     const t0 = Date.now();
@@ -361,31 +370,47 @@ async function cmdDoctor(argv) {
       rows.push({ name, ok: false, ms: Date.now() - t0, model: '-', note: truncate(e.message, 90) });
     }
   }
-  console.error('\n┌────────────────┬───────┬────────┬──────────────────────────────────────────┐');
-  console.error('│ gateway        │ alive │  time  │ model / note                             │');
-  console.error('├────────────────┼───────┼────────┼──────────────────────────────────────────┤');
-  for (const r of rows) {
-    const name = r.name.padEnd(14).slice(0, 14);
-    const alive = (r.ok ? '  ✅  ' : '  ❌  ').padEnd(7);
-    const ms = `${(r.ms / 1000).toFixed(1)}s`.padStart(6);
-    const note = `${r.model} ${r.note}`.replace(/\n/g, ' ').padEnd(40).slice(0, 40);
-    console.error(`│ ${name} │${alive}│ ${ms} │ ${note} │`);
+  if (!values.json) {
+    console.error('\n┌────────────────┬───────┬────────┬──────────────────────────────────────────┐');
+    console.error('│ gateway        │ alive │  time  │ model / note                             │');
+    console.error('├────────────────┼───────┼────────┼──────────────────────────────────────────┤');
+    for (const r of rows) {
+      const name = r.name.padEnd(14).slice(0, 14);
+      const alive = (r.ok ? '  ✅  ' : '  ❌  ').padEnd(7);
+      const ms = `${(r.ms / 1000).toFixed(1)}s`.padStart(6);
+      const note = `${r.model} ${r.note}`.replace(/\n/g, ' ').padEnd(40).slice(0, 40);
+      console.error(`│ ${name} │${alive}│ ${ms} │ ${note} │`);
+    }
+    console.error('└────────────────┴───────┴────────┴──────────────────────────────────────────┘');
   }
-  console.error('└────────────────┴───────┴────────┴──────────────────────────────────────────┘');
   const aliveCount = rows.filter((r) => r.ok).length;
-  console.error(`\n${aliveCount}/${rows.length} gateways alive. Chain never fails while ≥1 is up.`);
+  if (!values.json) console.error(`\n${aliveCount}/${rows.length} gateways alive. Chain never fails while ≥1 is up.`);
   // Workspace half of the doctor (v0.66.0): the brain can be perfect and the
   // turn still dies — an untracked file colliding with an incoming commit, a
   // config JSON a hand-edit corrupted, a stash pile nobody remembers. Every
   // check is local and names its fix.
+  let checks = [];
   try {
-    const checks = await runDoctorChecks(process.cwd(), {
+    checks = await runDoctorChecks(root, {
       ollamaEnabled: Boolean(cfg.gateways?.ollama?.enabled),
       ollamaUrl: cfg.gateways?.ollama?.baseUrl,
     });
-    console.error(`\nEngineer Buddy doctor — workspace checks:\n${renderDoctorChecks(checks)}`);
+    if (!values.json) console.error(`\nEngineer Buddy doctor — workspace checks:\n${renderDoctorChecks(checks)}`);
   } catch (e) {
-    console.error(`\n[doctor] workspace checks skipped (${e.message})`);
+    if (!values.json) console.error(`\n[doctor] workspace checks skipped (${e.message})`);
+    checks = [{ name: 'workspace', level: 'fail', detail: `checks skipped: ${e.message}` }];
+  }
+  if (values.json) {
+    let runtime = null;
+    try { runtime = await buildRuntimeCapabilities({ root, version: VERSION }); } catch (e) { runtime = { error: e.message }; }
+    console.log(JSON.stringify({
+      ok: aliveCount > 0,
+      generatedAt: new Date().toISOString(),
+      root,
+      gateways: rows,
+      workspace: checks,
+      runtime,
+    }, null, 2));
   }
   return aliveCount > 0 ? 0 : 1;
 }
@@ -1661,14 +1686,39 @@ async function cmdSupervise(argv) {
   } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); }
 }
 
-function cmdCapabilities(argv) {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { category: { type: 'string' }, 'check-local': { type: 'boolean', default: false }, discover: { type: 'boolean', default: false }, dir: { type: 'string' }, config: { type: 'string' } } });
-  if (positionals.length) { console.error('Usage: buddy capabilities [--category NAME] [--check-local] [--discover] [--dir PATH] [--config PATH]'); return 2; }
+
+async function cmdSelfAudit(argv) {
+  const { values } = parseArgs({ args: argv, options: { dir: { type: 'string' }, json: { type: 'boolean', default: false } } });
+  const report = await runSelfAudit({ root: path.resolve(values.dir || process.cwd()), version: VERSION });
+  console.log(values.json ? JSON.stringify(report, null, 2) : renderSelfAudit(report));
+  return report.summary.high > 0 ? 1 : 0;
+}
+
+function cmdToolsmith(argv) {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { dir: { type: 'string' }, description: { type: 'string' }, install: { type: 'boolean', default: false }, force: { type: 'boolean', default: false } } });
+  const name = positionals[0];
+  if (!name) { console.error('Usage: buddy toolsmith <name> [--description "what it does"] [--dir PATH] [--install] [--force]'); return 2; }
+  try {
+    const out = scaffoldUserTool({ root: path.resolve(values.dir || process.cwd()), name, description: values.description || '', install: values.install, force: values.force });
+    console.log(JSON.stringify(out, null, 2));
+    console.log(out.installed ? 'Installed under .buddy/tools — the next session will load it (approval-gated).' : 'Staged under .buddy/toolsmith — NOT loaded. Review it, run its test, then re-run with --install.');
+    return 0;
+  } catch (e) {
+    console.error(`toolsmith: ${e.message}`);
+    return 2;
+  }
+}
+
+async function cmdCapabilities(argv) {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { category: { type: 'string' }, 'check-local': { type: 'boolean', default: false }, discover: { type: 'boolean', default: false }, runtime: { type: 'boolean', default: false }, dir: { type: 'string' }, config: { type: 'string' } } });
+  if (positionals.length) { console.error('Usage: buddy capabilities [--category NAME] [--check-local] [--discover] [--runtime] [--dir PATH] [--config PATH]'); return 2; }
+  const root = path.resolve(values.dir || process.cwd());
   let capabilities;
   try { capabilities = createBuiltinCapabilityRegistry().list({ category: values.category }); if (values['check-local']) capabilities = capabilities.map(entry => ({ ...entry, localInspection: inspectCapabilityFiles(entry) })); }
   catch (e) { console.error(`Cannot list capabilities: ${e.message}`); return 2; }
-  const discovery = values.discover ? discoverLocalCapabilityMetadata({ root: path.resolve(values.dir || process.cwd()), config: loadConfig({ file: values.config }) }) : undefined;
-  console.log(JSON.stringify({ schemaVersion: CAPABILITY_SCHEMA_VERSION, notice: 'Curated metadata only; availability and authorization are not evaluated.', capabilities, ...(discovery ? { discovery } : {}) }, null, 2));
+  const discovery = values.discover ? discoverLocalCapabilityMetadata({ root, config: loadConfig({ file: values.config }) }) : undefined;
+  const runtime = values.runtime ? await buildRuntimeCapabilities({ root, version: VERSION }) : undefined;
+  console.log(JSON.stringify({ schemaVersion: CAPABILITY_SCHEMA_VERSION, notice: runtime ? 'Curated metadata + live runtime manifest; listing does not authorize.' : 'Curated metadata only; availability and authorization are not evaluated.', capabilities, ...(discovery ? { discovery } : {}), ...(runtime ? { runtime, prompt: renderRuntimeManifest(runtime) } : {}) }, null, 2));
   return 0;
 }
 
@@ -1909,7 +1959,9 @@ async function main() {
     if (cmd === '-p' || cmd === '--prompt' || cmd === 'run') process.exit(await cmdChat(argv, { oneShot: true }));
     if (cmd === 'run-auto') process.exit(await cmdRunAuto(argv));
     if (cmd === 'supervise') process.exit(await cmdSupervise(argv));
-    if (cmd === 'capabilities') process.exit(cmdCapabilities(argv));
+    if (cmd === 'capabilities') process.exit(await cmdCapabilities(argv));
+    if (cmd === 'self-audit' || cmd === 'selfaudit') process.exit(await cmdSelfAudit(argv));
+    if (cmd === 'toolsmith') process.exit(cmdToolsmith(argv));
     if (cmd === 'watch') process.exit(await cmdWatch(argv));
     // Flags-first invocations (e.g. `buddy -c -p "task"`, `buddy -r name`, `buddy --safe -p "…"`)
     // used to fall through to usage() because argv[0] isn't a command word. Route the FULL

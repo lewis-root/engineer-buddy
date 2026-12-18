@@ -43,11 +43,13 @@ function humanDate(now, timeZone) {
 
 function sandboxLine(sandbox) {
   if (!sandbox) return 'off (no sandbox context)';
+  if (sandbox.mode === 'danger-full-access') return 'DANGER — full access (no filesystem or network confinement)';
   if (!sandbox.enabled) return 'off (/sandbox on enables the model-command sandbox)';
   const backend = sandbox.backend || sandbox.capability?.kind || 'unknown';
+  const mode = sandbox.mode || 'workspace-write';
   const net = sandbox.capability?.ok ? 'network off' : 'network NOT isolated';
   const fs = sandbox.fsRestricted ? 'writes confined to workspace/temp' : 'filesystem not confined';
-  return `ON · ${backend} · ${net} · ${fs}`;
+  return `${mode} · ${backend} · ${net} · ${fs}`;
 }
 
 function rootsLine(root, extraRoots = []) {
@@ -105,14 +107,14 @@ export function buildEnvironmentContext({
 }
 
 /** Compact environment facts for `buddy capabilities --runtime`. */
-export function runtimeEnvironment({ root = process.cwd(), sandbox = null } = {}) {
+export function runtimeEnvironment({ root = process.cwd(), sandbox = null, now = new Date(), timeZone = DEFAULT_TIMEZONE } = {}) {
   return {
     cwd: root,
     home: os.homedir(),
     platform: process.platform,
     node: process.versions?.node || null,
-    timezone: DEFAULT_TIMEZONE,
-    date: dateParts(new Date(), DEFAULT_TIMEZONE),
+    timezone: timeZone,
+    date: dateParts(now, timeZone),
     sandbox: sandbox
       ? {
           enabled: Boolean(sandbox.enabled),

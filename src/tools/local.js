@@ -239,9 +239,9 @@ export function runBash(cmd, { cwd = process.cwd(), timeoutMs = 180000, maxOutpu
     const finish = (code) => {
       clearTimeout(killer);
       if (signal) signal.removeEventListener('abort', onAbort);
-      resolve({ ok: !timedOut && code === 0, code, stdout: truncate(out, maxOutputChars), stderr: truncate(err, maxOutputChars), durationMs: Date.now() - t0, timedOut, interrupted: Boolean(signal?.aborted), command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix) } : {}) });
+      resolve({ ok: !timedOut && code === 0, code, stdout: truncate(out, maxOutputChars), stderr: truncate(err, maxOutputChars), durationMs: Date.now() - t0, timedOut, interrupted: Boolean(signal?.aborted), command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix), sandboxMode: sandbox.mode || null } : {}) });
     };
-    child.on('error', (e) => { clearTimeout(killer); resolve({ ok: false, code: -1, stdout: truncate(out, maxOutputChars), stderr: e.message, durationMs: Date.now() - t0, timedOut, command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix) } : {}) }); });
+    child.on('error', (e) => { clearTimeout(killer); resolve({ ok: false, code: -1, stdout: truncate(out, maxOutputChars), stderr: e.message, durationMs: Date.now() - t0, timedOut, command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix), sandboxMode: sandbox.mode || null } : {}) }); });
     child.on('close', finish);
   });
 }
@@ -592,7 +592,7 @@ function fs_write(abs, content) { fs.writeFileSync(abs, String(content), 'utf8')
 function fmtResult(r) {
   // [sandbox] tag only when the sandbox actually bound — plain runs stay
   // byte-identical to the pre-sandbox output.
-  const tag = r.sandboxed ? (r.netOff ? ' [sandbox: net off · home restricted]' : ' [sandbox: home only]') : '';
+  const tag = r.sandboxed ? (r.netOff ? ` [sandbox: ${r.sandboxMode || 'on'} · net off · home restricted]` : ` [sandbox: ${r.sandboxMode || 'on'} · home only]`) : '';
   if (r.ok) return `exit 0 (${(r.durationMs / 1000).toFixed(1)}s)${tag}\n${r.stdout || '(no stdout)'}${r.stderr ? `\n[stderr]\n${r.stderr}` : ''}`;
   return `exit ${r.code}${r.timedOut ? ' (TIMED OUT)' : ''} in ${(r.durationMs / 1000).toFixed(1)}s${tag}\n${r.stdout ? `[stdout]\n${r.stdout}\n` : ''}${r.stderr ? `[stderr]\n${r.stderr}` : ''}`;
 }
@@ -613,7 +613,7 @@ export function buildHarnessInspectTool({ scope, tools = [], skills = [], sandbo
     run: async () => {
       const lines = [];
       lines.push(`Workspace: ${scope.root}`);
-      lines.push(`Sandbox: ${sandbox?.enabled ? `ON (${sandbox.backend || 'active'})` : 'off'}`);
+      lines.push(`Sandbox: ${sandbox?.mode || (sandbox?.enabled ? 'workspace-write' : 'off')} (${sandbox?.backend || 'none'})`);
       lines.push(`LSP: ${lsp?.on ? 'on' : 'off'}`);
       const allTools = tools.some((t) => t.name === 'harness_inspect')
         ? tools
@@ -648,9 +648,9 @@ export function buildHarnessInspectTool({ scope, tools = [], skills = [], sandbo
 }
 
 export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { latest: null }, symbolIndex = null, lspEnabled = true, lspServers = null, sandbox = null } = {}) {
-  const testTool = createTestTool({ root: scope.root });
-  const gitTool = buildGitTool({ root: scope.root });
-  const gitWriteTool = buildGitWriteTool({ root: scope.root });
+  const testTool = createTestTool({ root: scope.root, sandbox, scope });
+  const gitTool = buildGitTool({ root: scope.root, scope });
+  const gitWriteTool = buildGitWriteTool({ root: scope.root, scope });
   // Symbol index (v0.16.0) — lazy provider, shared TTL cache; read-only.
   const syms = symbolIndex || createSymbolIndexProvider(scope.root);
   // LSP hub (v0.17.0, default-on; the chat.lsp knob became REAL in
@@ -660,6 +660,18 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
   // default command or add an extension; junk entries are refused upstream
   // and never reach this door.
   const lsp = lspEnabled ? createLspHub(scope.root, { servers: lspServers }) : null;
+  const lspHubs = new Map([[scope.root, lsp]]);
+  const lspFor = (rootArg) => {
+    if (!rootArg) return lsp;
+    const root = scope.resolveCwd(String(rootArg));
+    if (!lspHubs.has(root)) lspHubs.set(root, createLspHub(root, { servers: lspServers }));
+    return lspHubs.get(root);
+  };
+  const lspRel = (rootArg, rel) => {
+    if (!rootArg) return rel;
+    const prefix = String(rootArg).replace(/\/+$/, '');
+    return rel === prefix ? '.' : rel.startsWith(`${prefix}/`) ? rel.slice(prefix.length + 1) : rel;
+  };
   const DIAG_OFF = () => Promise.resolve('');
   // Auto-format after edit (v0.23.0): chat.autoFormat in .buddy/settings.json
   // maps file extensions to formatter commands, e.g.
@@ -709,17 +721,19 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
       name: 'lsp_diagnostics',
       description:
         'Ask the language server for errors/warnings in a file (ts/js via typescript-language-server, python via pylsp, go via gopls — only when installed). Zero-dep Buddy spawns the repo server on first use.',
-      args: '{"path":"src/index.js"}',
-      render: (a) => `lsp_diagnostics ${a?.path}`,
+      args: '{"path":"src/index.js","root":"other"}',
+      render: (a) => `lsp_diagnostics ${a?.path}${a?.root ? ` @${a.root}` : ''}`,
       run: async (args = {}) => {
         let p;
         try { p = args?.path; } catch { return 'ERROR: unreadable args — path must be a plain string'; }
         if (!p) return 'ERROR: path required';
         let ps;
         try { ps = String(p); } catch { return 'ERROR: unreadable path — must be a plain string'; }
-        if (!lsp) return 'ERROR: LSP disabled (chat.lsp: false)';
-        if (!lsp.extFor(ps)) return `ERROR: no language server support for ${ps} (supported: js/jsx/ts/tsx/py/go + chat.lsp.servers overrides)`;
-        const items = await lsp.diagnosticsFor(ps, { waitMs: 2500 });
+        let hub;
+        try { hub = lspFor(args?.root); } catch (e) { return `ERROR: ${e.message}`; }
+        if (!hub) return 'ERROR: LSP disabled (chat.lsp: false)';
+        if (!hub.extFor(ps)) return `ERROR: no language server support for ${ps} (supported: js/jsx/ts/tsx/py/go + chat.lsp.servers overrides)`;
+        const items = await hub.diagnosticsFor(lspRel(args?.root, ps), { waitMs: 2500 });
         if (!items.length) return `no diagnostics for ${ps} — clean as far as the language server sees`;
         return `${items.length} diagnostic${items.length === 1 ? '' : 's'} for ${ps}:\n${formatDiagnostics(items, ps, { maxItems: 12 })}`;
       },
@@ -727,8 +741,8 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
     {
       name: 'lsp_goto_def',
       description: 'Compiler-grade go-to-definition via the language server (precise — unlike the regex go_to_def). Position is 1-based line/column in the file.',
-      args: '{"path":"src/app.js","line":12,"column":20}',
-      render: (a) => `lsp_goto_def ${a?.path}:${a?.line}`,
+      args: '{"path":"src/app.js","line":12,"column":20,"root":"other"}',
+      render: (a) => `lsp_goto_def ${a?.path}:${a?.line}${a?.root ? ` @${a.root}` : ''}`,
       run: async (args = {}) => {
         let p, line, column = 1;
         try {
@@ -739,10 +753,12 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
         if (!p || line == null) return 'ERROR: path and line required';
         let ps;
         try { ps = String(p); } catch { return 'ERROR: unreadable path — must be a plain string'; }
-        if (!lsp) return 'ERROR: LSP disabled (chat.lsp: false)';
-        if (!lsp.extFor(ps)) return `ERROR: no language server support for ${ps} (add one via chat.lsp.servers)`;
+        let hub;
+        try { hub = lspFor(args?.root); } catch (e) { return `ERROR: ${e.message}`; }
+        if (!hub) return 'ERROR: LSP disabled (chat.lsp: false)';
+        if (!hub.extFor(ps)) return `ERROR: no language server support for ${ps} (add one via chat.lsp.servers)`;
         try {
-          const res = await lsp.definition(ps, Number(line) - 1, Math.max(Number(column) - 1, 0));
+          const res = await hub.definition(lspRel(args?.root, ps), Number(line) - 1, Math.max(Number(column) - 1, 0));
           const locs = Array.isArray(res) ? res : res ? [res] : [];
           if (!locs.length) return `(language server found no definition at ${p}:${line})`;
           return locs.map((l) => `${(l.uri || '').replace('file://', '')}:${(l.range?.start?.line ?? 0) + 1}:${(l.range?.start?.character ?? 0) + 1}`).join('\n');
@@ -754,8 +770,8 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
     {
       name: 'lsp_refs',
       description: 'Compiler-grade find-references via the language server (type-aware — sees renames, not just names). Position is 1-based line/column.',
-      args: '{"path":"src/app.js","line":12,"column":20}',
-      render: (a) => `lsp_refs ${a?.path}:${a?.line}`,
+      args: '{"path":"src/app.js","line":12,"column":20,"root":"other"}',
+      render: (a) => `lsp_refs ${a?.path}:${a?.line}${a?.root ? ` @${a.root}` : ''}`,
       run: async (args = {}) => {
         let p, line, column = 1;
         try {
@@ -766,10 +782,12 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
         if (!p || line == null) return 'ERROR: path and line required';
         let ps;
         try { ps = String(p); } catch { return 'ERROR: unreadable path — must be a plain string'; }
-        if (!lsp) return 'ERROR: LSP disabled (chat.lsp: false)';
-        if (!lsp.extFor(ps)) return `ERROR: no language server support for ${ps} (add one via chat.lsp.servers)`;
+        let hub;
+        try { hub = lspFor(args?.root); } catch (e) { return `ERROR: ${e.message}`; }
+        if (!hub) return 'ERROR: LSP disabled (chat.lsp: false)';
+        if (!hub.extFor(ps)) return `ERROR: no language server support for ${ps} (add one via chat.lsp.servers)`;
         try {
-          const res = await lsp.references(ps, Number(line) - 1, Math.max(Number(column) - 1, 0), { includeDecl: false });
+          const res = await hub.references(lspRel(args?.root, ps), Number(line) - 1, Math.max(Number(column) - 1, 0), { includeDecl: false });
           if (!res?.length) return '(no references found by the language server)';
           return `${res.length} reference${res.length === 1 ? '' : 's'}:\n${res.slice(0, 40).map((l) => `${(l.uri || '').replace('file://', '')}:${(l.range?.start?.line ?? 0) + 1}:${(l.range?.start?.character ?? 0) + 1}`).join('\n')}${res.length > 40 ? `\n… +${res.length - 40} more` : ''}`;
         } catch (e) {
@@ -1163,9 +1181,11 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
           'Run ONE simple command (no pipes/redirects/chains/sudo/network; git is read-only here — commit/merge/rebase via the git_write tool). Use for tests, builds, version checks, read-only git (status/diff/log/branch/show). Reads, tests and builds run without approval; destructive commands (rm, git checkout --/restore) pause for the user. Optional cwd:"alias/subdir" runs the command inside an extra workspace root (or a subdir of this one).';
         // Live getter: /sandbox toggles mid-session and the next system-prompt
         // build already tells the model the boundary changed.
-        return sandbox && sandbox.enabled
-          ? `${base} SANDBOX IS ON: every run has NO network (DNS/sockets fail instantly) and HOME is an empty sandbox dir — do not attempt fetches or network diagnostics; local files, builds and tests still work.`
-          : base;
+        if (!sandbox || !sandbox.enabled) return base;
+        const scopeNote = sandbox.mode === 'workspace-read'
+          ? 'The workspace is READ-ONLY: commands that write files will fail.'
+          : 'The workspace is writable; the host filesystem is read-only.';
+        return `${base} SANDBOX IS ON (${sandbox.mode}): every run has NO network (DNS/sockets fail instantly) and HOME is an empty sandbox dir — do not attempt fetches or network diagnostics. ${scopeNote}`;
       },
       args: '{"command":"npm test","cwd":"other"}',
       // v0.64.1: the GATE is per command (riskyWhen) — reads/tests/builds run

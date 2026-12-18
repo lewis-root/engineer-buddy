@@ -20,7 +20,7 @@ import { loadAgents } from '../agent/subagents.js';
 import { LocalScope, buildLocalTools, buildHarnessInspectTool, runBash } from '../tools/local.js';
 import { buildComputerTool } from '../tools/computer.js';
 import { retraceRecord } from '../tools/timetravel.js';
-import { makeSandboxContext, parseSandboxArgs, renderSandboxStatus, dockerProfile } from '../tools/sandbox.js';
+import { makeSandboxContext, parseSandboxArgs, renderSandboxStatus, dockerProfile, resolveSandboxMode } from '../tools/sandbox.js';
 import { loadUserTools } from '../tools/usertools.js';
 import { buildWebTools } from '../tools/web.js';
 import { buildTaskTool } from '../tools/task.js';
@@ -43,6 +43,7 @@ import { HARNESS_DIR } from '../harness/defaults.js';
 import { SessionRecorder, listSessions, loadSession, sessionInfo, resumeMessages, writeExport, latestSession, findSession, renameSession, forkSession, writeHtmlExport, importSession } from '../session.js';
 import { searchIndex as searchSessionsIndex, buildIndex as buildSessionsIndex } from '../sessionsidx.js';
 import { reflect, recentLessons, experiencePath } from '../learn.js';
+import { runSelfAudit, renderSelfAudit } from '../selfaudit.js';
 import { recallLessons, recallBlockText, lessonsIndexText, lessonsRecallText } from '../lessons.js';
 import { startWorkspaceWatcher, drainDriftForTurn, resolveWatchSetting } from '../watch/watcher.js';
 import { c, PALETTE, logoBanner, spinner, renderToolCall, renderToolEvent, renderTodo, renderTable, formatMs, renderContextBar, setTheme, themeNames, currentTheme } from './ui.js';
@@ -86,7 +87,7 @@ export function fmtTok(n) {
 export const SLASH_COMMANDS = [
   'supervise', 'capabilities', 'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'models', 'use', 'providers', 'provider', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
   'permissions', 'todo', 'tools', 'agents', 'skills', 'mcp', 'tasks', 'plan', 'plans', 'rewind', 'diff', 'hooks', 'docs', 'rename', 'branch', 'fork', 'share', 'verbosity', 'theme', 'output-style', 'statusline', 'why', 'compare', 'memory', 'experience', 'learn', 'review',
-  'init', 'export', 'sessions', 'resume', 'status', 'yolo', 'sandbox', 'plugin', 'quit', 'exit', 'add-dir', 'report', 'copy', 'terminal-setup', 'vim', 'ci', 'pr-comments', 'channels', 'dictate', 'voice',
+  'init', 'export', 'sessions', 'resume', 'status', 'yolo', 'sandbox', 'audit', 'plugin', 'quit', 'exit', 'add-dir', 'report', 'copy', 'terminal-setup', 'vim', 'ci', 'pr-comments', 'channels', 'dictate', 'voice',
 ];
 
 // Descriptions shown in the slash-command palette (Claude Code style menu).
@@ -148,6 +149,7 @@ export const SLASH_DESCRIPTIONS = {
   memory: 'Show project memory (edit it to teach Buddy)',
   experience: 'Lessons from past tasks',
   learn: 'Reflect on the last task → harness refinement',
+  audit: 'Evidence-based self-audit: real gaps, no edits (/audit [--json])',
   review: 'Review your uncommitted diff',
   init: 'Scaffold .buddy/harness/',
   export: 'Write the transcript to markdown',
@@ -155,7 +157,7 @@ export const SLASH_DESCRIPTIONS = {
   resume: 'Resume a saved session',
   status: 'Session stats',
   yolo: 'Toggle auto-approval (careful)',
-  sandbox: 'on | off | profile — bash with network off + restricted HOME (/sandbox on · /sandbox profile for the docker/podman strong option)',
+  sandbox: 'on | off | profile | workspace-read | workspace-write | danger-full-access — policy for model-driven bash; profile prints the docker/podman boundary',
   quit: 'Leave',
   exit: 'Leave',
 };
@@ -290,11 +292,12 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   // empty HOME dir ensured, enabled state read from settings. The bash tool
   // reads it on every call; /sandbox flips the same object mid-session.
   const sandbox = makeSandboxContext(root);
-  sandbox.enabled = getChatSetting(root, 'sandbox', false) === true;
+  sandbox.mode = resolveSandboxMode(getChatSetting(root, 'sandbox', false));
   sandbox.bindRoots = [
     { path: scope.root, mode: 'rw' },
     ...[...scope.extra.entries()].map(([alias, repo]) => ({ path: repo.root, mode: scope.rootMode(alias) })),
   ];
+  shells.sandbox = sandbox;
   // LSP default-on (v0.62.0 — the capability audit's gap #6): the chat.lsp
   // knob is read HERE, at the one assembly point every surface shares
   // (REPL, one-shot, channels) — before this wave the tools' error message
@@ -353,7 +356,7 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   const taskTool = buildTaskTool({ router, tools: [...base, ghTool, ...mcpTools], agents, approval, onSubEvent: onEvent, routing, root });
   // User-defined tools (.buddy/tools/<name>/) — sandboxed child-process tools
   // (v0.14.0). They can never shadow built-ins, task, skills or MCP tools.
-  const { tools: userTools, warnings: userToolWarnings } = loadUserTools(root, {
+  const { tools: userTools, warnings: userToolWarnings } = loadUserTools(root, { sandbox,
     extraNames: new Set([...base, ghTool, taskTool, skillTool, ...mcpTools, ...(exitPlanTool ? [exitPlanTool] : []), { name: 'harness_inspect' }].map((t) => t.name)),
   });
   const tools = [...base, computerTool, ghTool, taskTool, skillTool, ...(exitPlanTool ? [exitPlanTool] : []), ...mcpTools, ...userTools];
@@ -1314,7 +1317,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
               ['/retry', 'resubmit the last prompt verbatim — the move when a turn died mid-flight'],
               ['/review [staged]', 'Buddy reviews your uncommitted diff'],
               ['/yolo', 'toggle auto-approval (careful)'],
-              ['/sandbox', 'on | off — bash network-off + restricted HOME · /sandbox profile for docker/podman'],
+              ['/sandbox', 'on | off | workspace-read | workspace-write | danger-full-access — policy for model-driven bash'],
             ].map(([k, d]) => `    ${c.bold(k.padEnd(20))} ${c.dim(d)}`),
             ...(renderCustomCommandHelp(loadCustomCommands(root, { builtins: SLASH_COMMANDS }).commands) || ['']),
             '',
@@ -2663,16 +2666,18 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           say(`\n${c.bold('docker/podman profile')}${c.gray(' — the strong boundary (hard container isolation)')}\n\n${dockerProfile({ root })}\n`);
           break;
         }
-        if (parsed.action === 'on' || parsed.action === 'off') {
-          sandboxCtx.enabled = parsed.action === 'on';
-          setChatSetting(root, 'sandbox', sandboxCtx.enabled);
-        }
+        if (parsed.action === 'on') sandboxCtx.mode = 'workspace-write';
+        else if (parsed.action === 'off') sandboxCtx.mode = 'off';
+        else if (parsed.action === 'mode') sandboxCtx.mode = parsed.mode;
+        if (parsed.action !== 'status') setChatSetting(root, 'sandbox', sandboxCtx.mode);
         const head =
-          parsed.action === 'on'
-            ? `\n  ${c.green('✓ sandbox on')} — model bash runs network-off + HOME-restricted${c.gray(' (persisted; your own ! shells are never sandboxed)')}\n`
-            : parsed.action === 'off'
+          parsed.action === 'on' || (parsed.action === 'mode' && sandboxCtx.enabled)
+            ? `\n  ${c.green(`✓ sandbox ${sandboxCtx.mode}`)} — model bash is confined${c.gray(' (persisted; your own ! shells are never sandboxed)')}\n`
+            : parsed.action === 'off' || (parsed.action === 'mode' && sandboxCtx.mode === 'off')
               ? `\n  ${c.gray('⏹ sandbox off')} — bash back to blocklist + gates only${c.gray(' (persisted)')}\n`
-              : '\n';
+              : parsed.action === 'mode' && sandboxCtx.mode === 'danger-full-access'
+                ? `\n  ${c.yellow('⚠ sandbox danger-full-access')} — no confinement${c.gray(' (persisted; explicit)')}\n`
+                : '\n';
         say(`${head}${renderSandboxStatus(sandboxCtx, { colored: (s) => (sandboxCtx.enabled ? c.green(s) : s) })}\n`);
         break;
       }
@@ -2691,6 +2696,18 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           ].join('\n')
         );
         break;
+      case 'audit': {
+        const s = busySpinner('auditing the real harness');
+        try {
+          const report = await runSelfAudit({ root, version: VERSION });
+          s.stop();
+          say(`\n${args.includes('--json') ? JSON.stringify(report, null, 2) : renderSelfAudit(report)}\n`);
+        } catch (e) {
+          s.stop();
+          say(`\n  ${c.red('audit failed')}: ${e.message}\n`);
+        }
+        break;
+      }
       case 'learn': {
         if (!lastTask) {
           say('\n  nothing learned yet this session — give Buddy a task first\n');

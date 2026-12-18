@@ -122,13 +122,20 @@ export function parseUserToolDir(dir, source) {
  * envelope from stdout. Everything except a clean envelope becomes an
  * `ERROR: ...` string (the observation shape the loop already handles).
  */
-export function runUserTool(entry, args = {}, { root = process.cwd(), timeoutMs = entry?.manifest?.timeoutMs ?? DEFAULT_TIMEOUT_MS } = {}) {
+const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+export function runUserTool(entry, args = {}, { root = process.cwd(), timeoutMs = entry?.manifest?.timeoutMs ?? DEFAULT_TIMEOUT_MS, sandbox = null } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(process.execPath, [USER_RUNTIME, entry.indexPath, JSON.stringify(args ?? {}), root], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const over = sandbox ? sandbox.spawnOverrides(root) : null;
+      const argv = [USER_RUNTIME, entry.indexPath, JSON.stringify(args ?? {}), root];
+      if (over?.prefix) {
+        const line = [process.execPath, ...argv].map(shQuote).join(' ');
+        child = spawn(`${over.prefix} ${line}`, { cwd: root, shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...over.env } });
+      } else {
+        child = spawn(process.execPath, argv, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...(over?.env || {}) } });
+      }
     } catch (e) {
       resolve(`ERROR (${entry.name}): could not spawn sandbox — ${truncate(e.message, 200)}`);
       return;
@@ -173,7 +180,7 @@ export function runUserTool(entry, args = {}, { root = process.cwd(), timeoutMs 
  * Project (.buddy/tools) shadows personal (~/.buddy/tools); registry-name
  * collisions (built-ins etc.) are refused by the caller-side filter below.
  */
-export function loadUserTools(root, { home = os.homedir(), extraNames = new Set() } = {}) {
+export function loadUserTools(root, { home = os.homedir(), extraNames = new Set(), sandbox = null } = {}) {
   const layers = [
     { source: 'project', dir: path.join(root, '.buddy', 'tools') },
     { source: 'personal', dir: path.join(home, '.buddy', 'tools') },
@@ -218,7 +225,7 @@ export function loadUserTools(root, { home = os.homedir(), extraNames = new Set(
             }
           }
         }
-        return runUserTool(tool, args, { root });
+        return runUserTool(tool, args, { root, sandbox });
       };
       tools.push(def);
     }

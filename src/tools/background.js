@@ -39,8 +39,9 @@ export class BackgroundShells {
    * @param {number} [p.maxShells]     max shells alive at once (default 8)
    * @param {number} [p.bufferCap]     per-shell output ring cap in chars (default 200k, tail kept)
    */
-  constructor({ cwd = process.cwd(), maxShells = 8, bufferCap = 200000 } = {}) {
+  constructor({ cwd = process.cwd(), maxShells = 8, bufferCap = 200000, sandbox = null } = {}) {
     this.cwd = cwd;
+    this.sandbox = sandbox;
     this.maxShells = maxShells;
     this.bufferCap = bufferCap;
     this.shells = new Map(); // id -> shell record
@@ -74,13 +75,15 @@ export class BackgroundShells {
       return { error: `${running} background shells already running (max ${this.maxShells}) — kill one first (kill_shell)` };
     }
     const id = nextShellId++;
+    const over = this.sandbox ? this.sandbox.spawnOverrides(this.cwd) : null;
+    const line = String(command).trim().replace(/\s+/g, ' ');
     let child;
     try {
-      child = spawn(String(command).trim().replace(/\s+/g, ' '), {
+      child = spawn(over?.prefix ? `${over.prefix} ${line}` : line, {
         cwd: this.cwd,
         shell: true,
         detached: process.platform !== 'win32', // own process group → killable as a tree
-        env: baseSpawnEnv(),
+        env: { ...baseSpawnEnv(), ...(over?.env || {}) },
       });
     } catch (e) {
       return { error: e.message };

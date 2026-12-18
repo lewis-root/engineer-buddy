@@ -229,17 +229,31 @@ export function formatCoverageReport(coverage, { maxFiles = 8 } = {}) {
 }
 
 /** Create the `test` tool. Failure memory lives in the closure (per session). */
-export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/** Spawn a runner under the session sandbox when one is active. */
+function spawnRunner(cmd, args, { cwd, timeoutMs, env, sandbox = null } = {}) {
+  const over = sandbox ? sandbox.spawnOverrides(cwd) : null;
+  if (!over?.prefix) return spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: timeoutMs, env: { ...env, ...(over?.env || {}) } });
+  const line = [cmd, ...args].map(shellQuote).join(' ');
+  return spawnSync(`${over.prefix} ${line}`, { cwd, encoding: 'utf8', timeout: timeoutMs, shell: true, env: { ...env, ...over.env } });
+}
+
+export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEOUT_MS, sandbox = null, scope = null } = {}) {
   let lastFailures = null; // [{file, name} | {file, name: null}] for rerun_failures
-  const runner = detectTestRunner(root);
   return {
     name: 'test',
     description:
       'Run the project tests with per-framework detection (node --test / pytest / go / npm). args: {"target":"test/app.test.js::test name"} for one file/test, {"rerun_failures":true} to rerun only the last failures, {} for the whole suite. Prefer this over bash npm test.',
-    args: '{"target":"test/app.test.js::name | file | (empty)","rerun_failures":false,"coverage":false}',
+    args: '{"target":"test/app.test.js::name | file | (empty)","rerun_failures":false,"coverage":false,"root":"alias"}',
     render: (a) => `test ${a?.coverage ? '(coverage)' : a?.target ? a.target : a?.rerun_failures ? '(rerun failures)' : '(suite)'}`,
     maxCalls: 4,
-    run: async ({ target = '', rerun_failures = false, coverage = false } = {}) => {
+    run: async ({ target = '', rerun_failures = false, coverage = false, root: rootArg = null } = {}) => {
+      let runRoot = root;
+      if (rootArg && scope) {
+        try { runRoot = scope.resolveCwd(String(rootArg)); } catch (e) { return `ERROR: ${e.message}`; }
+      }
+      const runner = detectTestRunner(runRoot);
       if (!runner) {
         return 'ERROR: no test runner detected (no test/ dir with *.test.js, no package.json test script, no pytest/go markers).';
       }
@@ -250,7 +264,7 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
         }
         const childEnvC = { ...process.env };
         delete childEnvC.NODE_TEST_CONTEXT;
-        const r = spawnSync(runner.cmd, ['--test', '--test-concurrency=4', '--experimental-test-coverage'], { cwd: root, encoding: 'utf8', timeout: timeoutMs, env: childEnvC });
+        const r = spawnRunner(runner.cmd, ['--test', '--test-concurrency=4', '--experimental-test-coverage'], { cwd: runRoot, timeoutMs, env: childEnvC, sandbox });
         const out = `${r.stdout || ''}\n${r.stderr || ''}`;
         const cov = parseCoverageTable(out);
         return formatCoverageReport(cov);
@@ -279,7 +293,7 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
         // detect "recursive run()" and skip every file.
         const childEnv = { ...process.env };
         delete childEnv.NODE_TEST_CONTEXT;
-        const r = spawnSync(runner.cmd, args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, env: childEnv });
+        const r = spawnRunner(runner.cmd, args, { cwd: runRoot, timeoutMs, env: childEnv, sandbox });
         const durationMs = Date.now() - t0;
         stdout = `${r.stdout || ''}\n${r.stderr || ''}`;
         res = parseResults(runner.kind, stdout, { durationMs, timedOut: r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM', code: r.status ?? 1 });

@@ -1,15 +1,10 @@
-// sandbox.js — §9 sandbox mode: bash runs with the network OFF and a
-// restricted HOME.
+// sandbox.js — policy for model-driven child processes.
 //
-// Threat model (honest scope): the bash tool is the only path that spawns
-// arbitrary shell commands from model args. When sandbox mode is ON, every
-// model-driven bash call runs inside a Linux user+network namespace
-// (`unshare -rn`): the namespace has no interfaces beyond a DOWN loopback,
-// so DNS, sockets, and fetch all fail instantly (EAI_AGAIN / ENETDOWN-level
-// errors) — not after a timeout — and $HOME points at an empty per-project
-// sandbox dir, so ~/.ssh, ~/.aws, ~/.netrc and friends are simply not there.
-// Files created inside the namespace are owned by the real user outside
-// (root-inside maps back), so builds and tests still write normally.
+// Modes: off · workspace-read · workspace-write · danger-full-access.
+// bubblewrap is preferred (host read-only, workspace/extra roots bound by
+// mode, network off). Without bwrap the honest fallback is `unshare -rn`
+// (network off, restricted HOME) and the status says filesystem writes are
+// NOT confined. danger-full-access is explicit and never silent.
 //
 // What sandbox does NOT cover (said out loud, not buried): the approval-gated
 // tools (fs_write, git_write, http, web_*) have their own gates and policy
@@ -23,6 +18,24 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const UNSHARE_PREFIX = 'unshare -rn';
+
+export const SANDBOX_MODES = ['off', 'workspace-read', 'workspace-write', 'danger-full-access'];
+
+/** Accept the old boolean setting as well as the explicit policy names. */
+export function normalizeSandboxMode(value) {
+  if (value === true || value === 'on') return 'workspace-write';
+  if (value === false || value === null || value === undefined || value === '' || value === 'off') return 'off';
+  const v = String(value).trim().toLowerCase();
+  if (['workspace-read', 'read-only', 'readonly', 'ro'].includes(v)) return 'workspace-read';
+  if (['workspace-write', 'read-write', 'readwrite', 'rw'].includes(v)) return 'workspace-write';
+  if (['danger-full-access', 'danger', 'full', 'full-access'].includes(v)) return 'danger-full-access';
+  return null;
+}
+
+/** The persisted setting → a mode; junk degrades to off with a named note. */
+export function resolveSandboxMode(value) {
+  return normalizeSandboxMode(value) || 'off';
+}
 
 /** Shell prefix that turns the network off. Linux-only; null elsewhere. */
 export function sandboxPrefix(platform = process.platform) {
@@ -91,15 +104,17 @@ const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 /** Build a bubblewrap command prefix. The host is mounted read-only; the
  *  workspace root and each mounted root are re-bound with their own mode. */
-export function bwrapPrefix({ root, cwd = root, home, roots = [] } = {}) {
+export function bwrapPrefix({ root, cwd = root, home, roots = [], mode = 'workspace-write' } = {}) {
   const binds = [];
   const seen = new Set();
-  for (const r of [{ path: root, mode: 'rw' }, ...roots]) {
+  const readOnly = mode === 'workspace-read';
+  for (const r of [{ path: root, mode: readOnly ? 'ro' : 'rw' }, ...roots]) {
     if (!r?.path) continue;
     const abs = path.resolve(String(r.path));
     if (seen.has(abs)) continue;
     seen.add(abs);
-    binds.push(`${r.mode === 'ro' ? '--ro-bind' : '--bind'} ${shQuote(abs)} ${shQuote(abs)}`);
+    const bindMode = readOnly ? 'ro' : r.mode;
+    binds.push(`${bindMode === 'ro' ? '--ro-bind' : '--bind'} ${shQuote(abs)} ${shQuote(abs)}`);
   }
   if (home) {
     const absHome = path.resolve(home);
@@ -126,7 +141,7 @@ export function ensureSandboxHome(root) {
  * from settings), threaded into buildLocalTools, mutated by /sandbox.
  * The bash tool reads `enabled` on every call — no rebuild needed.
  */
-export function makeSandboxContext(root, { platform = process.platform, probe } = {}) {
+export function makeSandboxContext(root, { platform = process.platform, probe, mode = 'off' } = {}) {
   const cap = detectSandboxCapability({ platform, ...(probe ? { run: probe } : {}) });
   // A real filesystem boundary needs bubblewrap. Do not silently substitute
   // it when a caller injected an unshare probe (tests pin that contract).
@@ -134,7 +149,7 @@ export function makeSandboxContext(root, { platform = process.platform, probe } 
   const home = ensureSandboxHome(root);
   const prefix = sandboxPrefix(platform);
   const ctx = {
-    enabled: false, // settings decide; the REPL flips this at startup
+    mode: resolveSandboxMode(mode),
     platform,
     root: path.resolve(root),
     home,
@@ -142,32 +157,52 @@ export function makeSandboxContext(root, { platform = process.platform, probe } 
     backend: bwrap.ok ? 'bwrap' : cap.ok ? 'unshare' : 'home-only',
     fsRestricted: bwrap.ok,
     bindRoots: [{ path: path.resolve(root), mode: 'rw' }],
+    get enabled() {
+      return this.mode === 'workspace-read' || this.mode === 'workspace-write';
+    },
+    set enabled(value) {
+      this.mode = value ? 'workspace-write' : 'off';
+    },
     /** Full spawn-time overrides for runBash, or null when sandbox cannot bind. */
     spawnOverrides(cwd = this.root) {
       if (!this.enabled) return null;
       if (bwrap.ok) {
         return {
           env: sandboxEnvOverrides(this.home),
-          prefix: bwrapPrefix({ root: this.root, cwd, home: this.home, roots: this.bindRoots }),
+          prefix: bwrapPrefix({ root: this.root, cwd, home: this.home, roots: this.bindRoots, mode: this.mode }),
+          mode: this.mode,
+          filesystemRestricted: true,
         };
       }
-      return { env: sandboxEnvOverrides(this.home), prefix: cap.ok ? prefix : null };
+      return {
+        env: sandboxEnvOverrides(this.home),
+        prefix: cap.ok ? prefix : null,
+        mode: this.mode,
+        filesystemRestricted: false,
+      };
     },
   };
   return ctx;
 }
 
-/** /sandbox argument grammar: nothing | on | off | profile. */
+/** /sandbox argument grammar: nothing | on | off | profile | a policy mode. */
 export function parseSandboxArgs(args) {
   const a = String(args || '').trim().toLowerCase();
   if (!a) return { action: 'status' };
   if (a === 'on' || a === 'off' || a === 'profile') return { action: a };
-  return { action: 'status', error: `unknown argument "${a}" — /sandbox · /sandbox on · /sandbox off · /sandbox profile` };
+  const mode = normalizeSandboxMode(a);
+  if (mode) return { action: 'mode', mode };
+  return { action: 'status', error: `unknown argument "${a}" — /sandbox · /sandbox on · /sandbox off · /sandbox workspace-read · /sandbox workspace-write · /sandbox danger-full-access · /sandbox profile` };
 }
 
 /** Status block for /sandbox and /status. */
 export function renderSandboxStatus(ctx, { colored = (s) => s } = {}) {
   const lines = [];
+  if (ctx.mode === 'danger-full-access') {
+    lines.push(`  sandbox: ${colored('DANGER — full access')} — no filesystem or network confinement`);
+    lines.push('  this mode is explicit; every model-driven command can write anywhere the user can');
+    return lines.join('\n');
+  }
   if (ctx.enabled) {
     const net = ctx.capability.ok
       ? ctx.backend === 'bwrap'
@@ -175,9 +210,11 @@ export function renderSandboxStatus(ctx, { colored = (s) => s } = {}) {
         : 'off (netns: unshare -rn)'
       : 'UNAVAILABLE — network NOT isolated';
     const fs = ctx.fsRestricted
-      ? 'filesystem confined: host read-only, workspace writable'
+      ? ctx.mode === 'workspace-read'
+        ? 'filesystem confined: host and workspace read-only'
+        : 'filesystem confined: host read-only, workspace writable'
       : 'filesystem NOT confined (HOME is still empty)';
-    lines.push(`  sandbox: ${colored('ON')} — bash network ${net}; ${fs}`);
+    lines.push(`  sandbox: ${colored(`ON (${ctx.mode})`)} — bash network ${net}; ${fs}`);
     lines.push(`  HOME: ${ctx.home} (empty sandbox dir, secrets absent)`);
     if (!ctx.capability.ok) lines.push(`  ${ctx.capability.detail}`);
     if (!ctx.fsRestricted) lines.push('  for a real filesystem boundary install bubblewrap (bwrap) or use /sandbox profile (docker/podman)');

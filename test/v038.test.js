@@ -15,6 +15,7 @@ import {
   sandboxPrefix, sandboxEnvOverrides, detectSandboxCapability, ensureSandboxHome,
   detectBubblewrap, bwrapPrefix,
   makeSandboxContext, parseSandboxArgs, renderSandboxStatus, dockerProfile,
+  normalizeSandboxMode, resolveSandboxMode, SANDBOX_MODES,
 } from '../src/tools/sandbox.js';
 import { LocalScope, buildLocalTools, runBash } from '../src/tools/local.js';
 import { setChatSetting, getChatSetting } from '../src/settings.js';
@@ -93,8 +94,40 @@ test('parseSandboxArgs: empty=status, on/off/profile pass, junk gets usage', () 
   assert.deepEqual(parseSandboxArgs('on'), { action: 'on' });
   assert.deepEqual(parseSandboxArgs('OFF'), { action: 'off' });
   assert.deepEqual(parseSandboxArgs(' profile '), { action: 'profile' });
+  assert.deepEqual(parseSandboxArgs('workspace-read'), { action: 'mode', mode: 'workspace-read' });
+  assert.deepEqual(parseSandboxArgs('danger'), { action: 'mode', mode: 'danger-full-access' });
   const bad = parseSandboxArgs('now');
-  assert.equal(bad.error, 'unknown argument "now" — /sandbox · /sandbox on · /sandbox off · /sandbox profile');
+  assert.match(bad.error, /unknown argument "now"/);
+  assert.match(bad.error, /workspace-read/);
+});
+
+test('sandbox policy modes: booleans stay compatible, explicit modes are named', () => {
+  assert.deepEqual(SANDBOX_MODES, ['off', 'workspace-read', 'workspace-write', 'danger-full-access']);
+  assert.equal(normalizeSandboxMode(true), 'workspace-write');
+  assert.equal(normalizeSandboxMode(false), 'off');
+  assert.equal(normalizeSandboxMode('read-only'), 'workspace-read');
+  assert.equal(normalizeSandboxMode('rw'), 'workspace-write');
+  assert.equal(normalizeSandboxMode('full'), 'danger-full-access');
+  assert.equal(normalizeSandboxMode('junk'), null);
+  assert.equal(resolveSandboxMode('junk'), 'off');
+});
+
+test('bwrapPrefix workspace-read: workspace and extra roots are read-only', () => {
+  const p = bwrapPrefix({ root: '/work/main', cwd: '/work/main', home: '/work/main/.buddy/sandbox/home', roots: [{ path: '/work/other', mode: 'rw' }], mode: 'workspace-read' });
+  assert.match(p, /--ro-bind '\/work\/main' '\/work\/main'/);
+  assert.match(p, /--ro-bind '\/work\/other' '\/work\/other'/);
+  assert.doesNotMatch(p, /--bind '\/work\/main' '\/work\/main'/);
+});
+
+test('sandbox context: danger-full-access has no overrides; read-only mode is reported', () => {
+  const danger = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 0 }), mode: 'danger-full-access' });
+  assert.equal(danger.enabled, false);
+  assert.equal(danger.spawnOverrides(), null);
+  assert.match(renderSandboxStatus(danger), /DANGER — full access/);
+  const ro = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 0 }), mode: 'workspace-read' });
+  assert.equal(ro.enabled, true);
+  assert.equal(ro.spawnOverrides().mode, 'workspace-read');
+  assert.match(renderSandboxStatus(ro), /workspace-read/);
 });
 
 test('renderSandboxStatus: off shows the way in; on names netns + home; degraded says UNAVAILABLE', () => {
@@ -215,7 +248,7 @@ test('bash tool description is LIVE: toggling sandbox.enabled rewrites the very 
   const base = bash.description;
   assert.doesNotMatch(base, /SANDBOX IS ON/);
   ctx.enabled = true;
-  assert.match(bash.description, /SANDBOX IS ON: every run has NO network/);
+  assert.match(bash.description, /SANDBOX IS ON \(workspace-write\): every run has NO network/);
   assert.match(bash.description, /HOME is an empty sandbox dir/);
   ctx.enabled = false;
   assert.equal(bash.description, base, 'toggle off restores the exact base description');
@@ -243,6 +276,7 @@ test('bash tool run: observation carries the sandbox tag only when the sandbox b
 test('/sandbox is a registered slash command with a profile-mentioning description', () => {
   assert.ok(SLASH_COMMANDS.includes('sandbox'));
   assert.match(SLASH_DESCRIPTIONS.sandbox, /on \| off \| profile/);
+  assert.match(SLASH_DESCRIPTIONS.sandbox, /workspace-read/);
   assert.match(SLASH_DESCRIPTIONS.sandbox, /docker\/podman/);
 });
 
@@ -251,6 +285,9 @@ test('sandbox on/off persists through the settings round-trip', () => {
   assert.equal(getChatSetting(root, 'sandbox', false), false, 'default off');
   setChatSetting(root, 'sandbox', true);
   assert.equal(getChatSetting(root, 'sandbox', false), true);
+  setChatSetting(root, 'sandbox', 'workspace-read');
+  assert.equal(getChatSetting(root, 'sandbox', false), 'workspace-read');
+  assert.equal(resolveSandboxMode(getChatSetting(root, 'sandbox', false)), 'workspace-read');
   setChatSetting(root, 'sandbox', false);
   assert.equal(getChatSetting(root, 'sandbox', false), false);
 });
@@ -258,9 +295,9 @@ test('sandbox on/off persists through the settings round-trip', () => {
 test('source asserts: makeScopeAndTools reads the persisted flag, threads the ctx, and the flip is live', () => {
   const repl = fs.readFileSync(new URL('../src/terminal/repl.js', import.meta.url), 'utf8');
   assert.match(repl, /makeSandboxContext\(root\)/, 'context built once per session');
-  assert.match(repl, /getChatSetting\(root, 'sandbox', false\) === true/, 'enabled state comes from settings');
+  assert.match(repl, /resolveSandboxMode\(getChatSetting\(root, 'sandbox', false\)\)/, 'mode comes from settings');
   assert.match(repl, /buildLocalTools\(\{ scope, todoState, sandbox, lspEnabled: lspInfo\.on, lspServers: lspInfo\.servers \}\)/, 'bash tool sees the ctx (v0.62.0: the LSP knob rides the same call');
-  assert.match(repl, /setChatSetting\(root, 'sandbox', sandboxCtx\.enabled\)/, '/sandbox persists the flip');
+  assert.match(repl, /setChatSetting\(root, 'sandbox', sandboxCtx\.mode\)/, '/sandbox persists the mode');
   assert.match(repl, /dockerProfile\(\{ root \}\)/, '/sandbox profile prints the strong option');
   const local = fs.readFileSync(new URL('../src/tools/local.js', import.meta.url), 'utf8');
   assert.match(local, /sandbox\.spawnOverrides\(/, 'every bash call consults the live ctx');
