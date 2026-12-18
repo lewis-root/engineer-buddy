@@ -706,7 +706,7 @@ export function gitWriteOp(root, op, a = {}) {
 export function buildGitWriteTool({ root = process.cwd(), maxCalls = 8, scope = null } = {}) {
   const resolveRoot = (alias) => {
     if (!alias || !scope) return root;
-    try { return scope.resolveCwd(String(alias)); } catch { return root; }
+    return scope.resolveCwd(String(alias));
   };
   return {
     name: 'git_write',
@@ -719,11 +719,15 @@ export function buildGitWriteTool({ root = process.cwd(), maxCalls = 8, scope = 
     render: (a) => `git_write ${a?.op || '?'}${firstTarget(a) ? ` ${firstTarget(a)}` : ''}`,
     preview: (a) => {
       try {
-        return previewFor(resolveRoot(root, a?.root), String(a?.op || ''), a || {});
+        return previewFor(resolveRoot(a?.root), String(a?.op || ''), a || {});
       } catch {
         return null; // a broken preview must never block the gate
       }
     },
-    run: async (a = {}) => gitWriteOp(resolveRoot(root, a?.root), String(a?.op || ''), a),
+    run: async (a = {}) => {
+      let runRoot;
+      try { runRoot = resolveRoot(a?.root); } catch (e) { return `ERROR: ${e.message}`; }
+      return gitWriteOp(runRoot, String(a?.op || ''), a);
+    },
   };
 }

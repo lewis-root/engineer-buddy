@@ -128,4 +128,6 @@ test('cross-root: test and git tools accept an alias root', async () => {
   spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init'], { cwd: other });
   const status = await tools.git.run({ op: 'status', root: 'other' });
   assert.match(status, /master|main|working tree clean/);
+  const conflicts = await tools.git_write.run({ op: 'conflicts', root: 'other' });
+  assert.doesNotMatch(conflicts, /^ERROR/);
 });
