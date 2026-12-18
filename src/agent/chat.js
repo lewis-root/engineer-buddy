@@ -67,7 +67,7 @@ export function isContextOverflow(e) {
   );
 }
 
-export function buildSystemPrompt({ harness, tools, skills = [], planMode = false, repoMap = '', environment = '' }) {
+export function buildSystemPrompt({ harness, tools, skills = [], planMode = false, repoMap = '', environment = '', toolBudget = 7500 }) {
   // Plan mode swaps the visible tool list right here: only research tools +
   // exit_plan stay; normal mode hides exit_plan so the model never sees a
   // tool it cannot use. (Filtering lives here so no caller can forget it.)
@@ -86,7 +86,7 @@ export function buildSystemPrompt({ harness, tools, skills = [], planMode = fals
     ...(map ? ['', '## Repo map', map] : []),
     '',
     '## Tools',
-    describeTools(eff),
+    describeTools(eff, { maxChars: toolBudget }),
     ...(hasTodo
       ? [
           '',

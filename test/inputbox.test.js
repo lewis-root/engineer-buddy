@@ -271,3 +271,25 @@ test('layoutFrame: caret at the end of a full CJK row keeps the right border', (
   const plain = lines[cursor.row].replace(/\x1b\[[0-9;]*m/g, '');
   assert.ok(plain.endsWith('│'), `the input row lost its right border: ${JSON.stringify(plain)}`);
 });
+
+test('layoutFrame: an empty draft parks the caret at the prompt, not after the placeholder', () => {
+  for (const cols of [20, 40, 80, 120]) {
+    const { lines, cursor } = layoutFrame({ ...BASE_STATE, text: '', cursor: 0 }, cols);
+    assert.equal(cursor.col, 6, `cols=${cols}: caret must sit after the '> ' prompt`);
+    assert.ok(lines[cursor.row].replace(/\x1b\[[0-9;]*m/g, '').startsWith('  │ > '), 'caret row is the prompt row');
+  }
+});
+
+test('layoutFrame: caret stays inside the visible input box at every terminal size', () => {
+  for (const cols of [20, 24, 30, 34, 40, 50, 60, 79, 80, 100, 120, 160, 220]) {
+    for (const [text, cursor] of [['', 0], ['a', 1], ['hello world', 5], ['x'.repeat(300), 300], ['修'.repeat(80), 80]]) {
+      const { lines, cursor: caret } = layoutFrame({ ...BASE_STATE, text, cursor }, cols);
+      assert.ok(caret, `cols=${cols}: a caret cell must be reported`);
+      assert.ok(caret.row >= 1 && caret.row <= lines.length - 2, `cols=${cols}: caret row ${caret.row} outside the box`);
+      assert.ok(caret.col >= 6 && caret.col <= cols - 2, `cols=${cols}: caret col ${caret.col} outside the box`);
+      const plain = lines[caret.row].replace(/\x1b\[[0-9;]*m/g, '');
+      assert.ok(plain.startsWith('  │ '), `cols=${cols}: caret row is not an input row`);
+      assert.ok(plain.endsWith('│'), `cols=${cols}: caret row lost its right border`);
+    }
+  }
+});

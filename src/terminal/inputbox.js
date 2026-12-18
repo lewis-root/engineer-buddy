@@ -224,8 +224,11 @@ export function layoutFrame(state, cols) {
   let cursorInfo = null;
   if (state.text === '') {
     const ph = truncateAnsi(c.dim(c.gray(String(state.placeholder ?? ''))), Math.max(1, TW - 2));
-    shown = [ph + cursorBlock('')];
-    cursorInfo = { row: inputTop, col: 6 + strWidth(ph) };
+    // Empty draft: the caret belongs at the prompt, not after the placeholder.
+    // Parking it at the end of a long hint pushed the hardware cursor to the
+    // right edge (and, on narrow terminals, looked like it had left the box).
+    shown = [cursorBlock('') + ph];
+    cursorInfo = { row: inputTop, col: 6 };
   } else {
     // v0.33.0: newline-aware wrap + cursor mapping. wrapContent splits on \n,
     // but a \n costs one INDEX while occupying ZERO columns — the old loop
@@ -332,7 +335,16 @@ export function layoutFrame(state, cols) {
 
   // never let a line wrap — the ghost-box killer
   const out = lines.map((l) => (strWidth(l) > W ? truncateAnsi(l, W) : l));
-  if (cursorInfo) cursorInfo.col = Math.max(0, Math.min(cursorInfo.col, W - 1));
+  if (cursorInfo) {
+    // The caret is a hardware cursor, not a painted cell: if wrap math ever
+    // drifts it would land outside the box (the reported "cursor below the
+    // panel" bug). Keep it on an input row, between the prompt and the right
+    // border, for every terminal size.
+    const first = inputTop;
+    const last = inputTop + Math.max(0, shown.length - 1);
+    cursorInfo.row = Math.max(first, Math.min(cursorInfo.row, last));
+    cursorInfo.col = Math.max(6, Math.min(cursorInfo.col, W - 2));
+  }
   return { lines: out, cursor: cursorInfo };
 }
 

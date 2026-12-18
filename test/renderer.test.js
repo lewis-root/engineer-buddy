@@ -18,6 +18,7 @@ function fakeOut() {
 test('rowCount: wrap-aware, CJK-aware screen-row counting', () => {
   assert.equal(rowCount('hello', 80), 1);
   assert.equal(rowCount('x'.repeat(80), 80), 1);   // exactly full width = 1 row (deferred wrap)
+  assert.equal(rowCount('x'.repeat(80), 80, { exactWraps: true }), 2); // reflow counts the pending wrap
   assert.equal(rowCount('x'.repeat(81), 80), 2);
   assert.equal(rowCount('a\nb', 80), 2);
   assert.equal(rowCount('中'.repeat(45), 80), 2);   // 90 visual columns

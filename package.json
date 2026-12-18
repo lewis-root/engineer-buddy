@@ -1,6 +1,6 @@
 {
   "name": "engineer-buddy",
-  "version": "0.69.3",
+  "version": "0.69.9",
   "description": "Keyless, $0/month AI engineering agent. Buddy Code: a Claude Code-style terminal coding agent with diff-preview approval gates, sub-agents (task tool), an MCP client, Ctrl+C interrupt, todo plans, sessions, /cost, and a self-improving Harness\u00b2 harness. Plus five GitHub skills. Zero API keys, zero npm dependencies.",
   "type": "module",
   "main": "src/index.js",
@@ -11,7 +11,8 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node --import ./test/setup.mjs --test --test-concurrency=4",
-    "doctor": "node src/index.js doctor"
+    "doctor": "node src/index.js doctor",
+    "test:ci": "node --import ./test/setup.mjs --test --test-concurrency=4 --test-force-exit --test-timeout=120000"
   },
   "keywords": [
     "ai-agent",

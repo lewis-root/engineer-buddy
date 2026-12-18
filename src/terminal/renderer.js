@@ -179,15 +179,15 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
    * seen after shrinking the width). Recompute both, then let render(true)
    * erase from the reflowed caret row.
    */
-  function reflowedFrameState() {
+  function reflowedFrameState(widthShrank = false) {
     const nextCols = cols();
     if (!lastFrame) return { rows: frameRows, caret: cursorRow };
-    const rows = rowCount(lastFrame, nextCols);
+    const rows = rowCount(lastFrame, nextCols, { exactWraps: widthShrank });
     if (!lastCursor) return { rows, caret: Math.max(0, rows - 1) };
     const [oldRow, oldCol] = String(lastCursor).split(',').map(Number);
     const lines = lastFrame.split('\r\n');
     const caretLine = Math.max(0, Math.min(Number(oldRow) || 0, lines.length - 1));
-    const before = caretLine > 0 ? rowCount(lines.slice(0, caretLine).join('\r\n'), nextCols) : 0;
+    const before = caretLine > 0 ? rowCount(lines.slice(0, caretLine).join('\r\n'), nextCols, { exactWraps: widthShrank }) : 0;
     const width = strWidth(lines[caretLine] || '');
     const col = Math.max(0, Math.min(Number(oldCol) || 0, Math.max(0, width - 1)));
     const lineRows = Math.max(1, Math.ceil(width / Math.max(1, nextCols)));
@@ -203,7 +203,7 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
     const widthShrank = termCols > 0 && nextCols < termCols;
     const heightShrank = termRows > 0 && nextRows > 0 && nextRows < termRows;
     if (frameRows > 0 && lastFrame) {
-      const reflowed = reflowedFrameState();
+      const reflowed = reflowedFrameState(widthShrank);
       frameRows = reflowed.rows;
       cursorRow = reflowed.caret;
       // Shrinking both axes both reflows the frame (taller) and can clamp the

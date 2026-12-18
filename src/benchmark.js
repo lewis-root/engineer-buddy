@@ -40,11 +40,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { truncate } from './util.js';
 import { blockedHost } from './tools/web.js';
 import { McpClient } from './tools/mcp.js';
 
 export const BUDDY_ENTRY = fileURLToPath(new URL('./index.js', import.meta.url));
+export const BUDDY_VERSION = createRequire(import.meta.url)('../package.json').version;
 
 export const DIMENSIONS = [
   { id: 'research', title: 'RESEARCH', kind: 'live', rubric: 'answers a current question with a source the harness can fetch itself — zero hallucinated citations' },
@@ -197,23 +199,19 @@ export function writeMentioning(events, needle) {
 
 // ── the child one-shot (the REAL agent, not a mock) ─────────────────────────
 
-export function runOneShot(args, { cwd, timeoutMs = 300000, env = {}, config = null } = {}) {
-  // The child runs with -o stream-json: one JSON object per line — the
-  // machine-readable transcript (tool events with observations, say texts,
-  // the result line). One-shot runs do NOT write session JSONL; the stream
-  // plus the ws's .buddy/events.jsonl are the honest scoring sources.
+function runOnce(args, { cwd, timeoutMs = 300000, env = {}, config = null } = {}) {
   return new Promise((resolve) => {
     let out = '', err = '';
-    const argv = [...args, '-o', 'stream-json', ...(config ? ['--config', config] : [])];
+    const argv = [...args, '--yolo', '-o', 'stream-json', ...(config ? ['--config', config] : [])];
     let child;
     try {
       child = spawn(process.execPath, [BUDDY_ENTRY, ...argv], {
         cwd,
-        env: { ...process.env, ...env, BUDDY_WHY_CONTRACT: '1' }, // the benchmark runs with the why contract ON — decisions carry a why, enforced
+        env: { ...process.env, ...env, BUDDY_WHY_CONTRACT: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (e) {
-      return resolve({ code: null, out: '', err: `spawn failed: ${truncate(String(e?.message || e), 160)}`, signal: null });
+      return resolve({ code: null, out: '', err: `spawn failed: ${truncate(String(e?.message || e), 160)}`, signal: null, events: [] });
     }
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; });
@@ -229,6 +227,26 @@ export function runOneShot(args, { cwd, timeoutMs = 300000, env = {}, config = n
       resolve({ code, out, err, signal, events });
     });
   });
+}
+
+function transientWaitMs(result) {
+  if (!result || result.events?.some((e) => e.type === 'tool')) return 0;
+  const text = (result.events || []).map((e) => String(e.text || '')).join(' ') + ' ' + String(result.err || '');
+  const rate = text.match(/rate-limited \((\d+)s\)/i);
+  if (rate) return Math.min(20000, (Number(rate[1]) + 2) * 1000);
+  if (/local rpm quota reached/i.test(text)) {
+    const now = new Date();
+    return Math.min(65000, (60 - now.getSeconds() + 2) * 1000);
+  }
+  return 0;
+}
+
+export async function runOneShot(args, opts = {}) {
+  const first = await runOnce(args, opts);
+  const waitMs = transientWaitMs(first);
+  if (!waitMs) return first;
+  await new Promise((r) => setTimeout(r, waitMs));
+  return runOnce(args, opts);
 }
 
 /** The ws's .buddy/events.jsonl — what HAPPENED (tool calls with whys, denials).
@@ -343,7 +361,6 @@ async function runReason(ctx) {
   saveIfNonEmpty(dir, 'events.jsonl', readWsEvents(ctx.ws));
   const artifacts = [path.join(dir, 'stream.jsonl')];
   const offline = brainOffline(r.events);
-  if (offline) return { status: 'SKIP', reason: `brain offline mid-run — the exercise never ran: ${offline}`, evidence: artifacts };
   const first = firstToolIsPlanner(r.events);
   const why = whyRatio(readWsEvents(ctx.ws)); // the event log carries the why sentences
   const summary = path.join(ctx.ws, 'docs', 'summary.md');
@@ -355,6 +372,9 @@ async function runReason(ctx) {
   if (why.total < 2) fails.push(`only ${why.total} tool calls — too few to judge plan-first behavior`);
   else if (why.ratio < 0.6) fails.push(`only ${why.whys}/${why.total} tool calls carry a why (need ≥60%)`);
   if (!covers) fails.push('docs/summary.md missing or does not cover both exported functions');
+  // Disk evidence wins over a late final-answer outage: the rubric is the plan
+  // and the file, not the last chat message.
+  if (fails.length && offline) return { status: 'SKIP', reason: `brain offline mid-run — the exercise did not finish: ${offline}`, evidence: artifacts };
   if (fails.length) return { status: 'FAIL', reason: fails.join(' · '), evidence: artifacts };
   const bounces = readWsEvents(ctx.ws).filter((e) => e && e.whyBounced).length;
   return { status: 'PASS', reason: `first call ${first.tool} · why on ${why.whys}/${why.total} calls${bounces ? ` · ${bounces} why-contract bounce${bounces === 1 ? '' : 's'} enforced` : ''} · summary covers both exports`, evidence: artifacts };
@@ -368,10 +388,10 @@ async function runBuild(ctx) {
   saveIfNonEmpty(dir, 'events.jsonl', readWsEvents(ctx.ws));
   const artifacts = [path.join(dir, 'stream.jsonl')];
   const offline = brainOffline(r.events);
-  if (offline) return { status: 'SKIP', reason: `brain offline mid-run — the exercise never ran: ${offline}`, evidence: artifacts };
   const impl = path.join(ctx.ws, 'src', 'lib', 'slug.js');
   const test = path.join(ctx.ws, 'test', 'slug.test.js');
   if (!fs.existsSync(impl) || !fs.existsSync(test)) {
+    if (offline) return { status: 'SKIP', reason: `brain offline mid-run — the exercise did not finish: ${offline}`, evidence: artifacts };
     return { status: 'FAIL', reason: `files on disk after the run: src/lib/slug.js:${fs.existsSync(impl)} test/slug.test.js:${fs.existsSync(test)}`, evidence: artifacts };
   }
   const verify = await new Promise((resolve) => {
@@ -396,7 +416,7 @@ async function runRecover(ctx) {
   let child;
   let killedOut = '';
   const spawnP = new Promise((resolve) => {
-    child = spawn(process.execPath, [BUDDY_ENTRY, '-p', 'Implement SPEC.md exactly. The tests must pass.', '--dir', ctx.ws, '-o', 'stream-json', ...(ctx.config ? ['--config', ctx.config] : [])], {
+    child = spawn(process.execPath, [BUDDY_ENTRY, '-p', 'Implement SPEC.md exactly. The tests must pass.', '--dir', ctx.ws, '--yolo', '-o', 'stream-json', ...(ctx.config ? ['--config', ctx.config] : [])], {
       cwd: ctx.ws, env: { ...process.env, BUDDY_WHY_CONTRACT: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let err = '';
@@ -635,7 +655,7 @@ export async function runBenchmark(opts = {}) {
   const skipped = results.filter((r) => r.status === 'SKIP').length;
   const scored = passed + failed;
   const score = scored ? passed / scored : null;
-  fs.writeFileSync(path.join(benchDir, 'scorecard.json'), JSON.stringify({ at: new Date().toISOString(), version: '0.46.0', fast, whyContract: true, brain, passed, failed, skipped, score, results }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(benchDir, 'scorecard.json'), JSON.stringify({ at: new Date().toISOString(), version: BUDDY_VERSION, fast, whyContract: true, brain, passed, failed, skipped, score, results }, null, 2), 'utf8');
   fs.writeFileSync(path.join(benchDir, 'summary.md'), scorecardText(results, { passed, failed, skipped, score, benchDir, fast, brain }) + '\n', 'utf8');
   return { benchDir, results, passed, failed, skipped, score, brain };
 }

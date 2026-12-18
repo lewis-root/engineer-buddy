@@ -9,9 +9,44 @@
 // chain|null; a truthy chain rides that ONE router.chat as opts.chain.
 import { extractJson, tryRepairJson, looksTruncatedJson, debugLog, truncate } from '../util.js';
 
-export function describeTools(tools) {
+const CORE_TOOLS = new Set(['fs_read', 'fs_write', 'fs_edit', 'fs_replace', 'fs_append', 'fs_list', 'fs_search', 'glob', 'bash', 'test', 'todo', 'say']);
+
+const clip = (s, n) => {
+  const text = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return text.length <= n ? text : `${text.slice(0, n - 1)}…`;
+};
+
+/** Compact a description to its first sentence, capped for small context windows. */
+function firstSentence(s, n) {
+  const text = String(s ?? '').replace(/\s+/g, ' ').trim();
+  const end = text.search(/\.(?:\s|$)/);
+  const sentence = end > 0 ? text.slice(0, end + 1) : text;
+  return clip(sentence, n);
+}
+
+/**
+ * Render the tool menu. `maxChars` is a prompt budget: when the full menu is
+ * too large for a gateway, core tools keep their full text and the rest are
+ * compacted to one sentence + capped args. Every tool name stays present, so
+ * the model can still call it; only prose shrinks.
+ */
+export function describeTools(tools, { maxChars = Infinity } = {}) {
+  const render = (compact) => tools
+    .map((t) => {
+      const desc = compact && !CORE_TOOLS.has(t.name) ? firstSentence(t.description, 180) : t.description;
+      const args = t.args ? `\n  args: ${compact && !CORE_TOOLS.has(t.name) ? clip(t.args, 260) : t.args}` : '';
+      return `- ${t.name}: ${desc}${args}`;
+    })
+    .join('\n');
+  let out = render(false);
+  if (out.length <= maxChars) return out;
+  out = render(true);
+  if (out.length <= maxChars) return out;
+  // Still too large: enforce a per-tool ceiling so the menu actually fits.
+  // The name stays visible; prose and args are clipped, never dropped whole.
+  const perTool = Math.max(80, Math.floor(maxChars / Math.max(1, tools.length)));
   return tools
-    .map((t) => `- ${t.name}: ${t.description}${t.args ? `\n  args: ${t.args}` : ''}`)
+    .map((t) => clip(`- ${t.name}: ${firstSentence(t.description, 120)}${t.args ? ` args: ${clip(t.args, 160)}` : ''}`, perTool))
     .join('\n');
 }
 

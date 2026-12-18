@@ -11,9 +11,10 @@ import { fetchStreaming, openAIStreamOrBuffer, readBodyCapped } from '../sse.js'
 
 const STREAM_IDLE_MS = 45000;
 
-// Anonymous tier is the tightest window in the chain — overridable via
+// Anonymous tier is the tightest window in the chain: the free Classic API
+// rejects prompts over 16,000 characters (~4k tokens). Overridable via
 // gateways.pollinations.ctxLimit in buddy.config.json.
-const DEFAULT_CTX_LIMIT = 8000;
+const DEFAULT_CTX_LIMIT = 4000;
 
 export function createPollinationsGateway(cfg, timeouts) {
   const models = Array.isArray(cfg.models) && cfg.models.length ? cfg.models : ['openai'];

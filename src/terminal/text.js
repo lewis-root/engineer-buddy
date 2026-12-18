@@ -71,10 +71,16 @@ export function wrapContent(text, cols) {
 }
 
 /** Screen rows a text block occupies after wrapping at `cols`. */
-export function rowCount(text, cols) {
+export function rowCount(text, cols, { exactWraps = false } = {}) {
   let n = 0;
+  const width = Math.max(1, cols);
   for (const line of String(text ?? '').split('\n')) {
-    n += Math.max(1, Math.ceil(strWidth(line) / Math.max(1, cols)));
+    const w = strWidth(line);
+    // A line exactly `cols` wide is one row but leaves the terminal
+    // wrap-pending; the next LF can consume a second row on immediate-wrap or
+    // OPOST-off terminals. New frames never hit this (layoutFrame keeps the
+    // last column free); reflowed OLD frames can, so the resize path opts in.
+    n += exactWraps ? Math.max(1, Math.floor(w / width) + 1) : Math.max(1, Math.ceil(w / width));
   }
   return n;
 }
