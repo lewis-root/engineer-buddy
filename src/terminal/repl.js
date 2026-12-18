@@ -26,6 +26,8 @@ import { buildTaskTool } from '../tools/task.js';
 import { BackgroundShells, buildBackgroundTools } from '../tools/background.js';
 import { buildSkillTool } from '../tools/skill.js';
 import { fetchDocs } from '../tools/docs.js';
+import { renderProviders, renderModels, renderProviderDetail } from '../inference/render.js';
+import { providerView } from '../inference/registry.js';
 import { loadPermissions, evaluatePermission } from '../permissions.js';
 import { loadRunToken } from '../serve/runtoken.js';
 import { loadSkills } from '../skills/loader.js';
@@ -81,7 +83,7 @@ export function fmtTok(n) {
 // ── Slash commands (pure, testable) ──────────────────────────────────────────
 
 export const SLASH_COMMANDS = [
-  'supervise', 'capabilities', 'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
+  'supervise', 'capabilities', 'help', 'new', 'clear', 'screen', 'compact', 'context', 'map', 'model', 'models', 'use', 'providers', 'provider', 'gateways', 'cost', 'stats', 'effort', 'events', 'stream', 'retry',
   'permissions', 'todo', 'tools', 'agents', 'skills', 'mcp', 'tasks', 'plan', 'plans', 'rewind', 'diff', 'hooks', 'docs', 'rename', 'branch', 'fork', 'share', 'verbosity', 'theme', 'output-style', 'statusline', 'why', 'compare', 'memory', 'experience', 'learn', 'review',
   'init', 'export', 'sessions', 'resume', 'status', 'yolo', 'sandbox', 'plugin', 'quit', 'exit', 'add-dir', 'report', 'copy', 'terminal-setup', 'vim', 'ci', 'pr-comments', 'channels', 'dictate', 'voice',
 ];
@@ -98,6 +100,10 @@ export const SLASH_DESCRIPTIONS = {
   context: 'Show the context budget: what fills the window, chars + est. tokens',
   map: 'Show the repo map (aider-style: files + top symbols, churn-ranked)',
   model: 'Pin a gateway first (e.g. /model kilo)',
+  models: 'Browse the merged free-model catalogue (/models coder)',
+  use: 'Pin a provider + optional model (/use blockrun nvidia/nemotron-3.5-lightning)',
+  providers: 'Provider registry: status, auth, quotas, models (/providers)',
+  provider: 'Inspect one provider (/provider groq)',
   gateways: 'Health-probe the keyless chain',
   cost: 'Usage: brain calls, est. tokens, $0.00',
   stats: 'Usage dashboard — per-task token ledger, gateway mix, project history',
@@ -1245,6 +1251,10 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
               ['/stream', 'on | off — see Buddy\'s reply stream in live (thought line under the spinner)'],
               ['/events', 'tail the structured event log (.buddy/events.jsonl)'],
               ['/model <name>', 'pin a gateway first (e.g. /model kilo) · /model auto restores'],
+              ['/models [q]', 'browse the merged free-model catalogue (filter by id/provider)'],
+              ['/use <p> [model]', 'pin a provider and optional model · /use auto releases'],
+              ['/providers', 'provider status, auth, quotas, model counts'],
+              ['/provider <id>', 'inspect one provider (privacy, limits, docs)'],
               ['/gateways', 'health-probe the keyless chain (feeds self-healing routing)'],
             ].map(([k, d]) => `    ${c.bold(k.padEnd(20))} ${c.dim(d)}`),
             `  ${c.bold(c.cyan('Editing'))}`,
@@ -1493,16 +1503,97 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           break;
         }
         if (args === 'auto' || args === 'reset') {
-          router.order = [...initialOrder];
+          router.order = initialOrder.filter((n) => router.gateways.has(n));
           router.pinned = null; // v0.56: the pin is absolute while it lives — restore releases it
+          router.pinnedModel = null;
           say(`\n  order restored: ${router.order.join(' → ')}\n`);
         } else if (router.gateways.has(args)) {
-          router.order = [args, ...initialOrder.filter((n) => n !== args)];
+          router.order = [args, ...initialOrder.filter((n) => router.gateways.has(n) && n !== args)];
           router.pinned = args; // v0.56: routing never demotes an explicit pin
+          router.pinnedModel = null;
           say(`\n  ${c.green('pinned')} ${c.bold(args)} first — chain: ${router.order.join(' → ')}${routingCfg.mode === 'auto' ? c.dim(' · routing keeps the pin absolute and biases the tail') : ''}\n`);
         } else {
           say(`\n  unknown gateway "${args}" — available: ${[...router.gateways.keys()].join(', ')}\n`);
         }
+        break;
+      }
+      case 'models': {
+        const opts = { query: '', provider: null, capability: null, free: null, available: false };
+        const words = String(args || '').trim().split(/\s+/).filter(Boolean);
+        const query = [];
+        for (let i = 0; i < words.length; i++) {
+          if (words[i] === '--provider' && words[i + 1]) opts.provider = words[++i];
+          else if (words[i] === '--capability' && words[i + 1]) opts.capability = words[++i];
+          else if (words[i] === '--free') opts.free = true;
+          else if (words[i] === '--available') opts.available = true;
+          else query.push(words[i]);
+        }
+        opts.query = query.join(' ');
+        const rows = router.registry.models(opts);
+        const shown = rows.slice(0, 120);
+        const filters = [opts.provider && `provider=${opts.provider}`, opts.capability && `capability=${opts.capability}`, opts.free && 'free', opts.available && 'available'].filter(Boolean).join(' · ');
+        say(`\n${c.bold('Model catalogue')} ${c.dim(`${rows.length} entries${filters ? ` · ${filters}` : ''}${rows.length > shown.length ? ` · showing ${shown.length}` : ''}`)}\n${renderModels(shown)}\n${c.dim('  filter: /models coder · /models --provider blockrun --capability vision --available · pin: /use <provider> <model>')}\n`);
+        break;
+      }
+      case 'use': {
+        const [provider, ...rest] = String(args || '').trim().split(/\s+/).filter(Boolean);
+        const model = rest.join(' ');
+        if (!provider || provider === 'auto' || provider === 'reset') {
+          router.order = initialOrder.filter((n) => router.gateways.has(n));
+          router.pinned = null;
+          router.pinnedModel = null;
+          say(`\n  order restored: ${router.order.join(' → ')}\n`);
+          break;
+        }
+        if (!router.gateways.has(provider)) {
+          say(`\n  unknown provider "${provider}" — available: ${[...router.gateways.keys()].join(', ')}\n`);
+          break;
+        }
+        router.order = [provider, ...initialOrder.filter((n) => router.gateways.has(n) && n !== provider)];
+        router.pinned = provider;
+        router.pinnedModel = model || null;
+        const view = providerView(router.registry, provider, { router });
+        say(`\n  ${c.green('pinned')} ${c.bold(provider)}${model ? `/${c.bold(model)}` : ''}${view ? c.dim(` · ${view.status}`) : ''} — chain: ${router.order.join(' → ')}\n`);
+        break;
+      }
+      case 'providers': {
+        const rows = router.registry.statusRows({ router });
+        say(`\n${renderProviders(rows, { all: args === 'all' || args === '--all' })}\n${c.dim('  show one: /provider groq · keys: buddy providers key groq --stdin · discover: buddy discover')}\n`);
+        break;
+      }
+      case 'provider': {
+        if (!args) {
+          say(`\n  usage: /provider <id> · /provider enable <id> · /provider disable <id>\n  try: ${router.registry.definitions().slice(0, 8).map((p) => p.id).join(', ')}\n`);
+          break;
+        }
+        const [first, second] = String(args).trim().split(/\s+/);
+        if (first === 'enable' || first === 'disable') {
+          if (!second) { say(`\n  usage: /provider ${first} <id>\n`); break; }
+          try {
+            const enabled = first === 'enable';
+            router.registry.setEnabled(second, enabled);
+            if (enabled) {
+              const gw = router.registry.gateway(second, { force: true });
+              if (gw) {
+                router.gateways.set(second, gw);
+                if (!router.order.includes(second)) router.order.push(second);
+                if (!router.state.has(second)) router.state.set(second, { failures: 0, openUntil: 0 });
+              }
+            } else {
+              router.gateways.delete(second);
+              router.order = router.order.filter((n) => n !== second);
+              router.state.delete(second);
+              if (router.pinned === second) { router.pinned = null; router.pinnedModel = null; }
+            }
+            const view = providerView(router.registry, second, { router });
+            say(`\n  ${c.green(first === 'enable' ? 'enabled' : 'disabled')} ${c.bold(second)}${view ? c.dim(` · ${view.status}`) : ''}\n`);
+          } catch (e) {
+            say(`\n  ${c.red(e.message || String(e))}\n`);
+          }
+          break;
+        }
+        const view = providerView(router.registry, first, { router });
+        say(`\n${view ? renderProviderDetail(view) : `unknown provider "${first}"`}\n`);
         break;
       }
       case 'gateways': {

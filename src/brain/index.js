@@ -8,6 +8,8 @@ import { createPollinationsGateway } from './gateways/pollinations.js';
 import { createDuckAiGateway } from './gateways/duckai.js';
 import { createOllamaGateway } from './gateways/ollama.js';
 import { fetchWithTimeout } from '../util.js';
+import { buildProviderRegistry } from '../inference/registry.js';
+import { buildInferenceRouter } from '../inference/routing.js';
 
 registerGateway('kilo', createKiloGateway);
 registerGateway('llm7', createLlm7Gateway);
@@ -31,10 +33,31 @@ export async function probeOllama(cfg, { timeoutMs = 1600 } = {}) {
 }
 
 export function buildRouter(config) {
-  const gateways = buildGateways(config);
+  // Build every configured legacy adapter, including disabled ones, so
+  // `buddy providers enable ollama` (or /provider enable) can attach it at
+  // runtime without a restart. The router's chain still starts only with the
+  // enabled adapters.
+  const legacyConfigs = config.gateways || {};
+  const allLegacy = buildGateways({
+    ...config,
+    gateways: Object.fromEntries(Object.entries(legacyConfigs).map(([name, cfg]) => [name, { ...cfg, enabled: true }])),
+  });
+  const rawLegacy = new Map([...allLegacy].filter(([name]) => legacyConfigs[name]?.enabled));
+  const registry = buildProviderRegistry({ root: process.cwd(), config, legacyGateways: allLegacy });
+  // A provider disabled through `buddy providers disable` must leave the
+  // chain even when its old legacy adapter was constructed by config. Keep
+  // legacy ids that have no catalogue definition (custom gateways).
+  const legacyGateways = new Map([...rawLegacy].filter(([id]) => !registry.definition(id) || registry.gateway(id)));
+  const providerGateways = registry.gateways();
+  const gateways = new Map([...legacyGateways, ...providerGateways]);
+  const configuredOrder = Array.isArray(config.gatewayOrder) ? config.gatewayOrder : [];
+  const order = [
+    ...configuredOrder.filter((n) => gateways.has(n)),
+    ...registry.order().filter((n) => gateways.has(n) && !configuredOrder.includes(n)),
+  ];
   const router = new GatewayRouter(gateways, {
-    gatewayOrder: config.gatewayOrder,
-    ...config.circuitBreaker,
+    gatewayOrder: order,
+    ...(config.circuitBreaker || {}),
     // Offline fallback: only wired when ollama is NOT already enabled (if it
     // is, it's already in the chain — nothing to fall back TO).
     offlineFallback:
@@ -45,7 +68,11 @@ export function buildRouter(config) {
             return createOllamaGateway(config.gateways.ollama, config.timeouts);
           }
         : null,
+    usage: registry.usage,
   });
+  router.registry = registry;
+  router.inference = buildInferenceRouter({ registry, config, router });
+  router.autoRoute = config.routing?.mode !== 'off';
   return router;
 }
 

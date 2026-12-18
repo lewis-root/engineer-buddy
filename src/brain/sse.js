@@ -150,13 +150,16 @@ function openAiDeltaOf(payload) {
     let reasoning = null;
     if (typeof d?.reasoning_content === 'string') reasoning = d.reasoning_content;
     else if (typeof d?.reasoning === 'string') reasoning = d.reasoning;
+    // Native tool calls arrive as fragments across chunks: index identifies
+    // the call, while name/arguments are concatenated by the stream reader.
+    const toolCalls = Array.isArray(d?.tool_calls) ? d.tool_calls : null;
     // finish_reason rides the last content chunk (v0.63.0): 'length' means the
     // relay cut the reply on the output budget — the wire's own truncation
     // witness, surfaced so the chat loop can diagnose instead of mislabeling
     // a cut-off reply as a formatting sneeze.
-    return { text, reasoning, usage: j?.usage ?? null, finish: j?.choices?.[0]?.finish_reason ?? null };
+    return { text, reasoning, toolCalls, usage: j?.usage ?? null, finish: j?.choices?.[0]?.finish_reason ?? null };
   } catch {
-    return { text: null, reasoning: null, usage: null, finish: null };
+    return { text: null, reasoning: null, toolCalls: null, usage: null, finish: null };
   }
 }
 
@@ -174,11 +177,21 @@ export async function streamOpenAI(res, onDelta, opts = {}) {
   let chunks = 0;
   let ttms = null;
   let finish = null;
+  const calls = new Map();
   for await (const payload of sseData(res, opts)) {
-    const { text: delta, reasoning, usage: u, finish: f } = openAiDeltaOf(payload);
+    const { text: delta, reasoning, toolCalls, usage: u, finish: f } = openAiDeltaOf(payload);
     if (u) usage = extractUsage({ usage: u }); // normalized here — callers pass it straight through
     if (f) finish = f; // last chunk wins
     if (typeof reasoning === 'string' && reasoning) reasoningChars += reasoning.length;
+    for (const [i, tc] of (toolCalls || []).entries()) {
+      const index = Number.isInteger(tc?.index) ? tc.index : i;
+      const cur = calls.get(index) || { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if (tc?.id) cur.id = tc.id;
+      if (tc?.type) cur.type = tc.type;
+      if (tc?.function?.name) cur.function.name += tc.function.name;
+      if (tc?.function?.arguments) cur.function.arguments += tc.function.arguments;
+      calls.set(index, cur);
+    }
     if (typeof delta === 'string' && delta) {
       if (ttms === null) ttms = Date.now() - t0;
       chunks++;
@@ -188,7 +201,11 @@ export async function streamOpenAI(res, onDelta, opts = {}) {
       } catch { /* a slow painter must never kill the stream */ }
     }
   }
-  return { text, usage, chunks, ttms, finish, reasoningChars };
+  const toolCalls = [...calls.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, c]) => c)
+    .filter((c) => c.function.name || c.function.arguments);
+  return { text, usage, chunks, ttms, finish, reasoningChars, toolCalls };
 }
 
 /** Extract the content delta from one Ollama NDJSON line (or null). */
@@ -277,8 +294,8 @@ export async function readBodyCapped(res, aborter, ms, asText = false) {
 export async function openAIStreamOrBuffer(res, onDelta, opts = {}) {
   const ctype = String(res.headers?.get?.('content-type') || '');
   if (/text\/event-stream/i.test(ctype)) {
-    const { text, usage, ttms, finish, reasoningChars } = await streamOpenAI(res, onDelta, opts);
-    return { text, usage, streamed: true, ttms, truncated: finish === 'length', reasoningChars };
+    const { text, usage, ttms, finish, reasoningChars, toolCalls } = await streamOpenAI(res, onDelta, opts);
+    return { text, usage, streamed: true, ttms, truncated: finish === 'length', reasoningChars, toolCalls, finish };
   }
   const json = await readBodyCapped(res, opts.aborter, opts.firstPayloadMs ?? 60000).catch(() => null);
   const msg = json?.choices?.[0]?.message;
@@ -291,6 +308,7 @@ export async function openAIStreamOrBuffer(res, onDelta, opts = {}) {
   // Buffered reasoning (v0.64.0): same witness as the SSE path — a reasoning
   // model's thinking lands on message.reasoning / message.reasoning_content.
   const reasoning = typeof msg?.reasoning === 'string' ? msg.reasoning : typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
+  const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : null;
   // finish_reason 'length' = the relay cut the reply on max_tokens (v0.63.0).
-  return { text, usage: json?.usage ?? null, streamed: false, ttms: null, truncated: json?.choices?.[0]?.finish_reason === 'length', reasoningChars: reasoning.length };
+  return { text, usage: json?.usage ?? null, streamed: false, ttms: null, truncated: json?.choices?.[0]?.finish_reason === 'length', reasoningChars: reasoning.length, toolCalls, finish: json?.choices?.[0]?.finish_reason ?? null };
 }

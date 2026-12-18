@@ -36,6 +36,11 @@ import { createBuiltinCapabilityRegistry, CAPABILITY_SCHEMA_VERSION } from './ca
 import { inspectCapabilityFiles } from './capabilities/local-inspection.js';
 import { discoverLocalCapabilityMetadata } from './capabilities/local-discovery.js';
 import { cmdUpdate } from './update.js';
+import { runDiscovery, applyDiscoveries, verifyDiscoveredProvider } from './inference/discovery/index.js';
+import { DISCOVERY_SOURCES } from './inference/discovery/sources.js';
+import { renderProviders, renderModels, renderProviderDetail, renderDiscovery, renderProbeResults } from './inference/render.js';
+import { providerView } from './inference/registry.js';
+import { setProviderSecret, clearProviderSecret } from './inference/secrets.js';
 import { latestSession, findSession } from './session.js';
 import { importSession } from './session.js';
 import { startMcpServer } from './mcpserver.js';
@@ -113,6 +118,15 @@ GitHub skills (CI):
   engineer-buddy triage        --repo OWNER/NAME --issue N [--dry-run] [--repo-dir PATH]
   engineer-buddy release-notes --repo OWNER/NAME [--since TAG] [--dry-run] [--post-issue N]
   engineer-buddy doctor
+  engineer-buddy providers [list|show|enable|disable|key|clear-key|verify|probe]
+                                        unified free-inference registry: status, auth,
+                                        quotas, models, live probes; keys go in on
+                                        stdin or in the named env var, never argv
+  engineer-buddy models [query] [--provider ID] [--capability vision|tools|...]
+               [--free] [--available] [--json]   the merged model catalogue
+  engineer-buddy models --select --task coding   show the task-aware chain
+  engineer-buddy discover [--apply] [--json]     read public free-model catalogues;
+                                        --apply writes UNVERIFIED entries only
   engineer-buddy ask "prompt"
   engineer-buddy benchmark [--dim a,b] [--fast] [--list]   run THE CONTRACT's seven
                                         dimensions as real scored exercises with
@@ -1658,6 +1672,227 @@ function cmdCapabilities(argv) {
   return 0;
 }
 
+function readStdinText() {
+  try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
+}
+
+function cliTimeout(v, fallback = 15000) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(60000, Math.max(1000, Math.round(n)));
+}
+
+function cliRegistry() {
+  const config = loadConfig();
+  const router = buildRouter(config);
+  return { config, router, registry: router.registry };
+}
+
+async function cmdProviders(argv) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      json: { type: 'boolean', default: false },
+      all: { type: 'boolean', default: false },
+      probe: { type: 'boolean', default: false },
+      stdin: { type: 'boolean', default: false },
+      account: { type: 'string' },
+      timeout: { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+  });
+  const [action = 'list', id] = positionals;
+  if (values.help) {
+    console.log(`Usage:
+  buddy providers [list] [--json] [--all] [--probe] [--timeout ms]
+  buddy providers show <id> [--json]
+  buddy providers enable <id> | disable <id>
+  buddy providers key <id> --stdin [--account <cloudflare-account-id>]
+  buddy providers clear-key <id>
+  buddy providers verify <id> [--timeout ms]
+  buddy providers probe <id> [--timeout ms]
+  buddy providers probe --all [--json] [--timeout ms]
+
+Keys are never accepted as command-line arguments. Pipe them on stdin:
+  printf '%s' "$GROQ_API_KEY" | buddy providers key groq --stdin
+Or export the env var named in the provider table.`);
+    return 0;
+  }
+  const { router, registry } = cliRegistry();
+  const timeoutMs = cliTimeout(values.timeout);
+
+  if (action === 'list' || action === 'ls') {
+    if (values.probe) {
+      const results = await registry.probeAll({ router, onlyKeyless: !values.all, timeoutMs });
+      if (values.json) {
+        console.log(JSON.stringify({ probes: results, providers: registry.statusRows({ router }) }, null, 2));
+        return 0;
+      }
+      console.log(renderProbeResults(results));
+      console.log('');
+    }
+    const rows = registry.statusRows({ router });
+    if (values.json) console.log(JSON.stringify(rows, null, 2));
+    else console.log(renderProviders(rows, { all: values.all }));
+    return 0;
+  }
+  if (action === 'show') {
+    if (!id) { console.error('Usage: buddy providers show <id>'); return 2; }
+    const view = providerView(registry, id, { router });
+    if (!view) { console.error(`unknown provider: ${id}`); return 2; }
+    if (values.json) console.log(JSON.stringify(view, null, 2));
+    else console.log(renderProviderDetail(view));
+    return 0;
+  }
+  if (action === 'enable' || action === 'disable') {
+    if (!id) { console.error(`Usage: buddy providers ${action} <id>`); return 2; }
+    try {
+      registry.setEnabled(id, action === 'enable');
+      const view = providerView(registry, id, { router });
+      console.log(`${action}d ${id}${view ? ` — ${view.status}${view.auth?.required && !view.auth?.present ? ' (credential still missing)' : ''}` : ''}`);
+      return 0;
+    } catch (e) {
+      console.error(e.message || String(e));
+      return 2;
+    }
+  }
+  if (action === 'key') {
+    if (!id) { console.error('Usage: buddy providers key <id> --stdin'); return 2; }
+    if (!registry.definition(id)) { console.error(`unknown provider: ${id}`); return 2; }
+    if (!values.stdin) {
+      console.error('Refusing to read a key from a terminal argument. Pipe it on stdin and pass --stdin:\n  printf \'%s\' "$GROQ_API_KEY" | buddy providers key groq --stdin');
+      return 2;
+    }
+    const value = readStdinText().trim();
+    if (!value) { console.error('no key on stdin'); return 2; }
+    try {
+      const res = setProviderSecret(process.cwd(), id, { apiKey: value, accountId: values.account });
+      console.log(`stored ${res.stored.join(', ')} for ${id} in .buddy/inference/secrets.json (mode 0600)`);
+      return 0;
+    } catch (e) {
+      console.error(e.message || String(e));
+      return 2;
+    }
+  }
+  if (action === 'clear-key') {
+    if (!id) { console.error('Usage: buddy providers clear-key <id>'); return 2; }
+    console.log(clearProviderSecret(process.cwd(), id) ? `cleared stored key for ${id}` : `no stored key for ${id}`);
+    return 0;
+  }
+  if (action === 'verify' || action === 'probe') {
+    if (!id && action === 'probe' && values.all) {
+      const results = await registry.probeAll({ router, onlyKeyless: false, timeoutMs });
+      if (values.json) console.log(JSON.stringify(results, null, 2));
+      else console.log(renderProbeResults(results));
+      return results.every((r) => r.ok) ? 0 : 1;
+    }
+    if (!id) { console.error(`Usage: buddy providers ${action} <id>`); return 2; }
+    const result = action === 'verify'
+      ? await verifyDiscoveredProvider(registry, id, { timeoutMs })
+      : await registry.probe(id, { router, timeoutMs });
+    if (values.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(renderProbeResults([{ id, ...result }]));
+    return result.ok ? 0 : 1;
+  }
+  console.error(`unknown providers action: ${action}`);
+  return 2;
+}
+
+function cmdModels(argv) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      json: { type: 'boolean', default: false },
+      provider: { type: 'string' },
+      capability: { type: 'string' },
+      free: { type: 'boolean', default: false },
+      available: { type: 'boolean', default: false },
+      select: { type: 'boolean', default: false },
+      task: { type: 'string' },
+      vision: { type: 'boolean', default: false },
+      'needs-tools': { type: 'boolean', default: false },
+      'min-context': { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+  });
+  if (values.help) {
+    console.log(`Usage:
+  buddy models [query] [--provider ID] [--capability vision|tools|reasoning|coding|embeddings]
+               [--free] [--available] [--json]
+  buddy models --select --task coding [--vision] [--needs-tools] [--min-context N] [--json]
+
+Models are catalogue entries; a model is only usable when its provider has a
+resolved credential and its endpoint answers. --available hides models whose
+provider gateway is not currently built.`);
+    return 0;
+  }
+  const { router, registry } = cliRegistry();
+  const query = positionals.join(' ').trim();
+  if (values.select) {
+    const selection = router.inference.explain({
+      task: values.task || query,
+      hasImages: values.vision,
+      needsTools: values['needs-tools'],
+      minContext: Number(values['min-context']) || 0,
+    });
+    if (values.json) console.log(JSON.stringify(selection, null, 2));
+    else {
+      console.log(`task: ${selection.task} · required context: ~${selection.requiredContext} tok`);
+      console.log(`chain: ${selection.chain.join(' → ') || '(none)'}`);
+      for (const s of selection.selected) console.log(`  ${s.provider.padEnd(16)} ${s.model}  score=${s.score}  ${s.reasons.join(', ')}`);
+      if (!selection.chain.length) console.log(`reason: ${selection.reason}`);
+    }
+    return 0;
+  }
+  const rows = registry.models({
+    provider: values.provider || null,
+    capability: values.capability || null,
+    query,
+    free: values.free ? true : null,
+    availableOnly: values.available,
+  });
+  if (values.json) console.log(JSON.stringify(rows, null, 2));
+  else console.log(renderModels(rows));
+  return 0;
+}
+
+async function cmdDiscover(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    allowPositionals: false,
+    options: {
+      apply: { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
+      timeout: { type: 'string' },
+      source: { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+  });
+  if (values.help) {
+    console.log(`Usage: buddy discover [--apply] [--json] [--source ID] [--timeout ms]
+
+Reads public free-model catalogues (freeai.today, awesome-free-ai,
+free-llm-api-hub, free-llm-api-deals, free-llm-gateway and the awesome READMEs).
+Nothing is enabled automatically. --apply writes actionable entries to
+.buddy/inference/catalogue.json as UNVERIFIED; then run
+\`buddy providers verify <id>\` and \`buddy providers enable <id>\`.`);
+    return 0;
+  }
+  const sources = values.source ? DISCOVERY_SOURCES.filter((s) => s.id === values.source) : DISCOVERY_SOURCES;
+  if (!sources.length) { console.error(`unknown discovery source: ${values.source}`); return 2; }
+  const report = await runDiscovery({ root: process.cwd(), sources, timeoutMs: cliTimeout(values.timeout, 20000) });
+  const applied = values.apply ? applyDiscoveries(process.cwd(), report) : null;
+  if (values.json) {
+    console.log(JSON.stringify({ ...report, applied }, null, 2));
+  } else {
+    console.log(renderDiscovery(report));
+    if (applied) console.log(`\napplied: ${applied.added} new UNVERIFIED providers, ${applied.observed} observations, ${applied.skipped} skipped (no endpoint)`);
+  }
+  return report.summary.sourcesOk > 0 ? 0 : 1;
+}
+
 async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
   try {
@@ -1689,6 +1924,9 @@ async function main() {
     if (cmd === 'triage') process.exit(await cmdTriage(argv));
     if (cmd === 'release-notes') process.exit(await cmdReleaseNotes(argv));
     if (cmd === 'doctor') process.exit(await cmdDoctor(argv));
+    if (cmd === 'providers' || cmd === 'provider') process.exit(await cmdProviders(argv));
+    if (cmd === 'models') process.exit(cmdModels(argv));
+    if (cmd === 'discover') process.exit(await cmdDiscover(argv));
     if (cmd === 'benchmark') process.exit(await cmdBenchmark(argv));
     if (cmd === 'goals' || cmd === 'goal') process.exit(await cmdGoals(argv));
     if (cmd === 'channel' || cmd === 'channels') process.exit(await cmdChannel(argv));

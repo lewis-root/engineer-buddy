@@ -594,19 +594,31 @@ Three layers, later shadows earlier by name:
 
 The 5 CI skills are also bundled playbooks (`skills/*/SKILL.md`), so the same review/fix/audit/triage/notes rubrics now work inside your terminal — copy one into `.buddy/harness/skills/` and edit it to make it yours. The GitHub-bot pipelines in `src/skills/*.js` remain the CI execution layer.
 
-## The keyless brain chain
+## The free inference layer
 
-All providers verified live on **2026-10-25**. No keys anywhere.
+The brain now has a provider registry, capability-aware routing, local
+quota tracking, and a safe discovery pipeline. The keyless gateways remain the
+floor; key-required free tiers join only when their credential resolves.
 
-| # | Gateway | Endpoint | Models (free tier) | Notes |
-|---|---------|----------|--------------------|-------|
-| 1 | **Kilo Gateway** (the "OpenKilo" free tier) | `api.kilo.ai/api/openrouter/v1` | 13 `:free` models, auto-discovered (e.g. `nvidia/nemotron-3-ultra-550b-a55b:free`) | OpenRouter-compatible; `Authorization: Bearer anonymous` |
-| 2 | **llm7.io** | `api.llm7.io/v1` | `codestral-latest`, `gpt-oss:20b`, `minimax-m2.7` | anonymous token is the literal string `unused` |
-| 3 | **Pollinations** | `text.pollinations.ai/openai` | `openai` → GPT-OSS-20B (tools OK) | anonymous tier ≈ 1 req/30s per IP; bot parks it via `Retry-After` |
-| 4 | **Duck.ai** (DuckDuckGo) | `duckduckgo.com/duckchat/v1` | `gpt-4o-mini` | unofficial, best-effort; JS challenge handshake |
-| 5 | **Ollama (local)** — optional | `127.0.0.1:11434` | any local model | offline last resort; disabled by default |
+| Gateway | Endpoint | Free tier | Notes |
+|---------|----------|-----------|-------|
+| **BlockRun** | `blockrun.ai/api/v1` | 9 free models, no key | Live-verified 2026-12-17; paid rows use x402 and are not routed by default |
+| **Kilo Gateway** | `api.kilo.ai/api/openrouter` | rotating `:free` set, anonymous | Live-verified 2026-12-17; reasoning models need a larger output budget |
+| **Pollinations** | `text.pollinations.ai/openai` | one anonymous text model (`openai-fast`) | ~1 request/30s; the classic endpoint is often at its shared limit |
+| **Duck.ai** (DuckDuckGo) | `duckduckgo.com/duckchat/v1` | `gpt-4o-mini` | Unofficial and currently failing its handshake; last-resort only |
+| **Ollama (local)** — optional | `127.0.0.1:11434` | local hardware | Offline last resort; disabled by default |
 
-The router fails over in order, opens a circuit breaker after repeated failures, parks rate-limited gateways for their exact `Retry-After`, and re-sweeps the whole chain up to 2 round trips. Tasks only fail if **every** gateway dies simultaneously — and even then the bot posts a polite notice instead of breaking CI.
+Key-required free tiers (Groq, Gemini, Cloudflare, Cohere, Merkium, Mixlayer,
+Plugsky) and paid/restricted services are documented with exact quotas,
+privacy caveats and verification dates in **[docs/INFERENCE.md](docs/INFERENCE.md)**.
+No provider is described as unlimited, and discovered providers stay
+`UNVERIFIED` until a live probe succeeds.
+
+The router fails over in order, opens a circuit breaker after repeated failures,
+parks rate-limited gateways for their exact `Retry-After`, and re-sweeps the
+whole chain up to 2 round trips. Tasks only fail if **every** gateway dies
+simultaneously — and even then the bot posts a polite notice instead of
+breaking CI.
 
 ## Commands
 

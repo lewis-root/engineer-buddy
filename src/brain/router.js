@@ -42,7 +42,16 @@ export class GatewayRouter {
    *   gateway failed every round trip; a truthy adapter is registered and
    *   gets one full extra round (offline-first: ollama on a plane, v0.25.0) }
    */
-  constructor(gateways, { gatewayOrder = [], failureThreshold = 2, cooldownMs = 120000, maxRoundTrips = 2, offlineFallback = null } = {}) {
+  constructor(gateways, {
+    gatewayOrder = [],
+    failureThreshold = 2,
+    cooldownMs = 120000,
+    maxRoundTrips = 2,
+    offlineFallback = null,
+    inference = null,
+    autoRoute = false,
+    usage = null,
+  } = {}) {
     this.gateways = gateways;
     this.order = (gatewayOrder.length ? gatewayOrder : [...gateways.keys()]).filter((n) => gateways.has(n));
     if (!this.order.length) this.order = [...gateways.keys()];
@@ -54,8 +63,28 @@ export class GatewayRouter {
     for (const n of this.order) this.state.set(n, { failures: 0, openUntil: 0 });
     this.lastUsed = null;
     this.pinned = null; // v0.56.0: the explicit /model <name> choice — routing never demotes it
+    this.pinnedModel = null; // optional /use <provider> <model> pin
     this.latency = new Map(); // name -> EMA ms (self-healing routing, v0.25.0)
     this.offlineFallbackUsed = false; // one engagement per router — a dead machine stays dead
+    this.inference = inference; // InferenceRouter (task-aware selection)
+    this.autoRoute = Boolean(autoRoute && inference);
+    this.usage = usage; // UsageTracker
+  }
+
+  /** Provider quota for a gateway name (empty for unknown/legacy adapters). */
+  _quotaOf(name) {
+    try {
+      return this.inference?.registry?.definition?.(name)?.quota || {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** Per-gateway model choice: explicit opts.model wins, then a pin, then auto. */
+  _modelFor(name, opts, autoModels) {
+    if (opts?.model) return opts.model;
+    if (this.pinnedModel && this.pinned === name) return this.pinnedModel;
+    return autoModels?.[name] || null;
   }
 
   /** Fold one latency observation into the EMA (α = 0.3). Never throws. */
@@ -129,7 +158,19 @@ export class GatewayRouter {
     // strings, unknown names, duplicates, '__proto__' never became a Map
     // key anyway). An all-junk chain degrades to the default order; circuit
     // breakers, ctx windows and vision-first compose ON TOP unchanged.
-    let base = this.order;
+    // Task-aware inference routing: when the caller did not supply an explicit
+    // chain, let the provider registry pick the best provider/model pair. A
+    // failure here must never break the turn — the static order is the floor.
+    let autoSelection = null;
+    if (this.autoRoute && !(Array.isArray(opts.chain) && opts.chain.length) && opts.auto !== false) {
+      try {
+        autoSelection = this.inference.select({ messages, ...opts });
+      } catch (e) {
+        debugLog(`router: inference selection failed (${e.message}) — using static order`);
+        autoSelection = null;
+      }
+    }
+    let base = autoSelection?.chain?.length ? autoSelection.chain : this.order;
     if (Array.isArray(opts.chain) && opts.chain.length) {
       const seen = new Set();
       const filtered = [];
@@ -202,20 +243,45 @@ export class GatewayRouter {
           }
           continue;
         }
+        const quota = this._quotaOf(name);
+        if (this.usage && !this.usage.canAttempt(name, quota)) {
+          const reason = this.usage.exhaustedReason(name, quota) || 'local quota exhausted';
+          debugLog(`router: skip ${name} (${reason})`);
+          if (!skipped.some((s) => s.gateway === name)) skipped.push({ gateway: name, ok: false, latencyMs: 0, error: reason });
+          continue;
+        }
         const gw = this.gateways.get(name);
         const prepared = wantsVision && !gw.vision ? stripImages(messages) : messages;
+        const chosenModel = this._modelFor(name, opts, autoSelection?.models);
+        const callOpts = chosenModel ? { ...opts, model: chosenModel } : opts;
         const t0 = Date.now();
         try {
-          debugLog(`router: round ${round} trying ${name}…`);
-          const out = await gw.chat(prepared, opts);
+          debugLog(`router: round ${round} trying ${name}${chosenModel ? `/${chosenModel}` : ''}…`);
+          const out = await gw.chat(prepared, callOpts);
           const latencyMs = Date.now() - t0;
           this._recordSuccess(name);
           this.noteLatency(name, latencyMs);
-          return { ...out, gateway: name, latencyMs, attempts, round, ...(wantsVision && !gw.vision ? { visionOmitted: true } : {}) };
+          this.usage?.record(name, { tokens: out.usage?.totalTokens || 0, model: out.model, ok: true });
+          this.usage?.noteSuccess(name, { tokens: out.usage?.totalTokens || 0, model: out.model });
+          return {
+            ...out,
+            gateway: name,
+            latencyMs,
+            attempts,
+            round,
+            ...(wantsVision && !gw.vision ? { visionOmitted: true } : {}),
+            ...(autoSelection
+              ? { inference: { task: autoSelection.task, selected: autoSelection.selected, models: autoSelection.models } }
+              : {}),
+          };
         } catch (e) {
           const latencyMs = Date.now() - t0;
           const isRate = e instanceof RateLimitError;
           this._recordFailure(name, isRate ? { rateLimited: true, retryAfterMs: e.retryAfterMs } : {});
+          this.usage?.record(name, { tokens: 0, ok: false });
+          if (isRate) this.usage?.noteRateLimit(name, e.retryAfterMs, { error: e.message });
+          else if (e?.code === 'AUTH_REQUIRED') this.usage?.noteAuthFailure(name, { error: e.message });
+          else this.usage?.noteFailure(name, { error: e.message || String(e), code: e?.code });
           attempts.push({
             gateway: name,
             ok: false,
@@ -255,8 +321,12 @@ export class GatewayRouter {
               const latencyMs = Date.now() - t0;
               this._recordSuccess(name);
               this.noteLatency(name, latencyMs);
+              this.usage?.record(name, { tokens: out.usage?.totalTokens || 0, model: out.model, ok: true });
+              this.usage?.noteSuccess(name, { tokens: out.usage?.totalTokens || 0, model: out.model });
               return { ...out, gateway: name, latencyMs, attempts, round, offline: true, ...(wantsVision && !adapter.vision ? { visionOmitted: true } : {}) };
             } catch (e) {
+              this.usage?.record(name, { tokens: 0, ok: false });
+              this.usage?.noteFailure(name, { error: e.message || String(e), code: e?.code });
               attempts.push({ gateway: name, ok: false, latencyMs: Date.now() - t0, error: e.message || String(e) });
             }
           }
