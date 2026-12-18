@@ -139,3 +139,43 @@ test('renderer: resize forces a repaint even when the frame text is unchanged', 
   assert.equal(out.writes.length, 2, 'resize must repaint the unchanged frame');
   assert.ok(out.writes[1].endsWith('box\r\n> x'));
 });
+
+test('renderer: a width shrink erases the reflowed old frame, not the old row count', () => {
+  const out = fakeOut();
+  out.columns = 100;
+  out.rows = 30;
+  const wide = 'x'.repeat(98);
+  const r = createRenderer({
+    out,
+    cursorVisibility: true,
+    frame: () => ({ lines: [`╭${wide}╮`, `│ ${wide.slice(2)} │`, `╰${wide}╯`], cursor: { row: 1, col: 5 } }),
+  });
+  r.render();
+  assert.equal(r.rows, 3);
+  out.columns = 80; // the terminal reflows each 100-col line to 2 rows
+  r.resize();
+  const seq = out.writes[out.writes.length - 1];
+  // caret row after reflow = 2 (top border wraps to 2 rows) → up 2 erases from row 0
+  assert.ok(seq.startsWith('\r\x1b[2A\x1b[J'), `got: ${JSON.stringify(seq.slice(0, 40))}`);
+  assert.equal(r.rows, 6, 'the reflowed frame is 6 rows at 80 cols');
+});
+
+test('renderer: shrinking both axes anchors the erase at the bottom of the new screen', () => {
+  const out = fakeOut();
+  out.columns = 120;
+  out.rows = 40;
+  const wide = 'y'.repeat(98);
+  const r = createRenderer({
+    out,
+    frame: () => ({ lines: [`╭${wide}╮`, `│ ${wide.slice(2)} │`, `╰${wide}╯`], cursor: { row: 1, col: 5 } }),
+  });
+  r.render();
+  out.columns = 80;
+  out.rows = 20;
+  r.resize();
+  const seq = out.writes[out.writes.length - 1];
+  assert.match(seq, /^\x1b\[\d+;1H\x1b\[J/, 'both-axis shrink uses an absolute bottom anchor');
+  const anchor = Number(/^\x1b\[(\d+);1H/.exec(seq)[1]);
+  assert.ok(anchor >= 1 && anchor <= 20, `anchor ${anchor} must be on screen`);
+  assert.equal(r.rows, 6);
+});

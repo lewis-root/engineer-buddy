@@ -33,7 +33,7 @@
 // intermediate state — plus a skip when the frame text is unchanged, so a
 // state churn that paints the same frame costs zero bytes at all.
 
-import { rowCount } from './text.js';
+import { rowCount, strWidth } from './text.js';
 
 export function createRenderer({ out, frame = null, onPrint = null, cursorVisibility = false } = {}) {
   let frameRows = 0;    // screen rows currently occupied by the dynamic frame
@@ -42,8 +42,12 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
   let pending = '';     // partial line held until a newline arrives
   let lastFrame = null; // last frame text actually painted (skip identical repaints)
   let lastCursor = null; // caret signature, so a caret-only change still repaints
+  let termRows = 0;      // terminal height at the last paint (resize detection)
+  let termCols = 0;      // terminal width at the last paint
+  let resizeAnchor = 0;  // absolute row to erase from after a reflowing resize
 
   const cols = () => Math.max(20, (out.columns ?? process.stdout?.columns) || 80);
+  const rowsOf = () => Math.max(0, Number(out.rows ?? process.stdout?.rows) || 0);
 
   // Frame lines are joined with an explicit CRLF. Relying on the terminal's
   // ONLCR translation made the frame depend on output post-processing; with
@@ -63,6 +67,15 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
   /** The erase sequence for the CURRENT frame, starting at the real cursor. */
   function eraseSeq() {
     if (frameRows <= 0) return '';
+    if (resizeAnchor > 0) {
+      // A shrink in BOTH axes can clamp the hardware cursor to the bottom, so
+      // its old caret offset no longer identifies the reflowed frame top.
+      // Anchor to the bottom `frameRows` rows instead: that is exactly where
+      // the reflowed frame is after the terminal scrolls.
+      const row = resizeAnchor;
+      resizeAnchor = 0;
+      return `\x1b[${row};1H\x1b[J`;
+    }
     let s = '\r';                                           // column 1
     if (cursorRow > 0) s += `\x1b[${cursorRow}A`;           // up to frame top
     s += '\x1b[J';                                          // erase down
@@ -114,6 +127,8 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
     cursorRow = cursor ? Math.max(0, Math.min(Number(cursor.row) || 0, rows - 1)) : rows - 1;
     lastFrame = text;
     lastCursor = cursorKey;
+    termRows = rowsOf();
+    termCols = cols();
   }
 
   /** Static content: printed above the frame, which is re-anchored below.
@@ -144,6 +159,8 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
       }
     }
     out.write(buf);
+    termRows = rowsOf();
+    termCols = cols();
   }
 
   /** Erase the frame but remember nothing (screen clear, etc.). */
@@ -154,10 +171,50 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
     pending = '';
   }
 
+  /**
+   * The terminal reflows the OLD frame to the NEW width before it emits
+   * `resize`. Its height and the caret's row are therefore functions of
+   * `lastFrame` at `cols()`, not of the old `frameRows`/`cursorRow`. Erasing
+   * with the old numbers left the reflowed top border behind (the ghost box
+   * seen after shrinking the width). Recompute both, then let render(true)
+   * erase from the reflowed caret row.
+   */
+  function reflowedFrameState() {
+    const nextCols = cols();
+    if (!lastFrame) return { rows: frameRows, caret: cursorRow };
+    const rows = rowCount(lastFrame, nextCols);
+    if (!lastCursor) return { rows, caret: Math.max(0, rows - 1) };
+    const [oldRow, oldCol] = String(lastCursor).split(',').map(Number);
+    const lines = lastFrame.split('\r\n');
+    const caretLine = Math.max(0, Math.min(Number(oldRow) || 0, lines.length - 1));
+    const before = caretLine > 0 ? rowCount(lines.slice(0, caretLine).join('\r\n'), nextCols) : 0;
+    const width = strWidth(lines[caretLine] || '');
+    const col = Math.max(0, Math.min(Number(oldCol) || 0, Math.max(0, width - 1)));
+    const lineRows = Math.max(1, Math.ceil(width / Math.max(1, nextCols)));
+    const within = Math.min(Math.floor(col / Math.max(1, nextCols)), lineRows - 1);
+    return { rows, caret: Math.max(0, Math.min(before + within, rows - 1)) };
+  }
+
   /** A resize invalidates the row model — erase and repaint even if unchanged. */
   function resize() {
     if (closed || typeof frame !== 'function') return;
+    const nextCols = cols();
+    const nextRows = rowsOf();
+    const widthShrank = termCols > 0 && nextCols < termCols;
+    const heightShrank = termRows > 0 && nextRows > 0 && nextRows < termRows;
+    if (frameRows > 0 && lastFrame) {
+      const reflowed = reflowedFrameState();
+      frameRows = reflowed.rows;
+      cursorRow = reflowed.caret;
+      // Shrinking both axes both reflows the frame (taller) and can clamp the
+      // caret to the bottom. Anchor the erase to the bottom `frameRows` rows.
+      if (widthShrank && heightShrank) {
+        resizeAnchor = Math.max(1, nextRows - reflowed.rows + 1);
+      }
+    }
     render(true);
+    termRows = nextRows;
+    termCols = nextCols;
   }
 
   /** Leave the TUI: erase frame, restore the terminal cursor. */
