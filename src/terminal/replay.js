@@ -125,7 +125,7 @@ export function frameText(ev) {
     case 'user':
       return [`\n${c.bold('You')}`, String(ev.text ?? ''), ''].join('\n');
     case 'say':
-      return [`\n${c.bold('Buddy')}`, renderMarkdown(String(ev.text ?? ''), { color: PALETTE }), ''].join('\n');
+      return [`\n${c.bold('Buddy')}`, renderMarkdown(String(ev.text ?? ''), { color: PALETTE, width: process.stdout.columns || 80 }), ''].join('\n');
     case 'tool': {
       if (ev.tool === 'todo' && Array.isArray(ev.args?.items)) {
         return [renderToolEvent({ ...ev, observation: undefined }), renderTodo(ev.args.items)].join('\n');

@@ -69,6 +69,51 @@ export function detectSandboxCapability({ run, platform = process.platform } = {
   return { ok: false, kind: 'none', detail: `unshare -rn unusable here (${why}) — user namespaces may be disabled; restricted HOME still applies` };
 }
 
+/** Probe bubblewrap — the stronger, filesystem-confining backend. It is not a
+ *  dependency: absent means we fall back to unshare (network only) and say so. */
+export function detectBubblewrap({ run, platform = process.platform } = {}) {
+  if (platform !== 'linux') return { ok: false, kind: 'none', detail: 'bubblewrap is Linux-only' };
+  const runner = run || ((cmd) => {
+    try { return spawnSync(cmd, { shell: true, timeout: 5000 }); } catch (e) { return { status: null, error: e }; }
+  });
+  let r;
+  try {
+    r = runner('bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc true');
+  } catch (e) {
+    return { ok: false, kind: 'none', detail: `bwrap probe failed: ${e.message}` };
+  }
+  if (r && r.status === 0) return { ok: true, kind: 'bwrap', detail: 'bubblewrap verified: read-only host, writable workspace, no network' };
+  const why = r && r.error ? r.error.message : r && r.status != null ? `exit ${r.status}` : 'no result';
+  return { ok: false, kind: 'none', detail: `bwrap unusable here (${why})` };
+}
+
+const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/** Build a bubblewrap command prefix. The host is mounted read-only; the
+ *  workspace root and each mounted root are re-bound with their own mode. */
+export function bwrapPrefix({ root, cwd = root, home, roots = [] } = {}) {
+  const binds = [];
+  const seen = new Set();
+  for (const r of [{ path: root, mode: 'rw' }, ...roots]) {
+    if (!r?.path) continue;
+    const abs = path.resolve(String(r.path));
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    binds.push(`${r.mode === 'ro' ? '--ro-bind' : '--bind'} ${shQuote(abs)} ${shQuote(abs)}`);
+  }
+  if (home) {
+    const absHome = path.resolve(home);
+    if (!seen.has(absHome)) binds.push(`--bind ${shQuote(absHome)} ${shQuote(absHome)}`);
+  }
+  return [
+    'bwrap --die-with-parent --unshare-net',
+    '--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp',
+    ...binds,
+    `--chdir ${shQuote(path.resolve(cwd || root))}`,
+    '--',
+  ].join(' ');
+}
+
 /** Create (once) and return the sandbox HOME for a project root. */
 export function ensureSandboxHome(root) {
   const home = path.join(root, '.buddy', 'sandbox', 'home');
@@ -83,16 +128,29 @@ export function ensureSandboxHome(root) {
  */
 export function makeSandboxContext(root, { platform = process.platform, probe } = {}) {
   const cap = detectSandboxCapability({ platform, ...(probe ? { run: probe } : {}) });
+  // A real filesystem boundary needs bubblewrap. Do not silently substitute
+  // it when a caller injected an unshare probe (tests pin that contract).
+  const bwrap = probe ? { ok: false, kind: 'none', detail: 'bwrap probe skipped (injected probe)' } : detectBubblewrap({ platform });
   const home = ensureSandboxHome(root);
   const prefix = sandboxPrefix(platform);
   const ctx = {
     enabled: false, // settings decide; the REPL flips this at startup
     platform,
+    root: path.resolve(root),
     home,
-    capability: cap,
+    capability: bwrap.ok ? bwrap : cap,
+    backend: bwrap.ok ? 'bwrap' : cap.ok ? 'unshare' : 'home-only',
+    fsRestricted: bwrap.ok,
+    bindRoots: [{ path: path.resolve(root), mode: 'rw' }],
     /** Full spawn-time overrides for runBash, or null when sandbox cannot bind. */
-    spawnOverrides() {
+    spawnOverrides(cwd = this.root) {
       if (!this.enabled) return null;
+      if (bwrap.ok) {
+        return {
+          env: sandboxEnvOverrides(this.home),
+          prefix: bwrapPrefix({ root: this.root, cwd, home: this.home, roots: this.bindRoots }),
+        };
+      }
       return { env: sandboxEnvOverrides(this.home), prefix: cap.ok ? prefix : null };
     },
   };
@@ -111,10 +169,18 @@ export function parseSandboxArgs(args) {
 export function renderSandboxStatus(ctx, { colored = (s) => s } = {}) {
   const lines = [];
   if (ctx.enabled) {
-    const net = ctx.capability.ok ? 'off (netns: unshare -rn)' : 'UNAVAILABLE — network NOT isolated';
-    lines.push(`  sandbox: ${colored('ON')} — bash network ${net}`);
+    const net = ctx.capability.ok
+      ? ctx.backend === 'bwrap'
+        ? 'off (bwrap --unshare-net)'
+        : 'off (netns: unshare -rn)'
+      : 'UNAVAILABLE — network NOT isolated';
+    const fs = ctx.fsRestricted
+      ? 'filesystem confined: host read-only, workspace writable'
+      : 'filesystem NOT confined (HOME is still empty)';
+    lines.push(`  sandbox: ${colored('ON')} — bash network ${net}; ${fs}`);
     lines.push(`  HOME: ${ctx.home} (empty sandbox dir, secrets absent)`);
     if (!ctx.capability.ok) lines.push(`  ${ctx.capability.detail}`);
+    if (!ctx.fsRestricted) lines.push('  for a real filesystem boundary install bubblewrap (bwrap) or use /sandbox profile (docker/podman)');
   } else {
     lines.push('  sandbox: off — bash runs with the usual blocklist + gates only (/sandbox on)');
   }

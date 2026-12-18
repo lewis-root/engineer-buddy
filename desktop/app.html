@@ -138,6 +138,14 @@ body.nomotion .shimmer{display:none}
 .tbody{display:none;border-top:1px dashed var(--line);padding:9px 13px}
 .tcard.open .tbody{display:block}
 .tbody pre{margin:0;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:#4b4335;max-height:340px;overflow:auto}
+.webres{display:flex;flex-direction:column;gap:9px;max-height:340px;overflow:auto}
+.whead{font-size:11.5px;color:var(--mut);border-bottom:1px dashed var(--line);padding-bottom:6px}
+.wrow{border-left:2px solid var(--bluebg);padding-left:9px}
+.wtitle{font-size:13px;font-weight:700;line-height:1.35}
+.wtitle a{color:var(--blue);text-decoration:none}
+.wtitle a:hover{text-decoration:underline}
+.wurl{display:block;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:var(--mut);word-break:break-all;margin-top:2px}
+.wsnip{font-size:12px;color:#5c5445;line-height:1.45;margin-top:3px}
 
 /* todos card */
 .tdcard{border:1px solid #cdd6a8;border-radius:12px;background:var(--olivebg);margin:9px 0;overflow:hidden}
@@ -380,7 +388,15 @@ function md(src) {
   });
   s = s.replace(/^#### (.*)$/gm, '<h4>$1</h4>').replace(/^### (.*)$/gm, '<h3>$1</h3>').replace(/^## (.*)$/gm, '<h2>$1</h2>').replace(/^# (.*)$/gm, '<h1>$1</h1>');
   s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<i>$2</i>');
-  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  // Web answers usually cite bare URLs; make them real links too. Anchor
+  // hrefs/text are already wrapped above, so a URL there is preceded by a
+  // quote or `>`, not whitespace, and this pass cannot double-wrap it.
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+)/g, (_, p, raw) => {
+    const trail = (/[.,;:!?]+$/.exec(raw) || [''])[0];
+    const url = trail ? raw.slice(0, -trail.length) : raw;
+    return `${p}<a href="${url}" target="_blank" rel="noopener">${url}</a>${trail}`;
+  });
   s = s.replace(/^---+$/gm, '<hr>');
   s = s.replace(/(?:^\|.+\|?[ \t]*\n?)+/gm, (m) => {
     const rows = m.trim().split('\n').map((r) => r.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()));
@@ -517,6 +533,41 @@ function collapseLastThink(flow) {
   if (th && sets.motion) th.classList.remove('open');
 }
 
+function webSearchResults(obs) {
+  const lines = String(obs || '').split('\n');
+  const header = lines[0] || '';
+  const results = [];
+  let cur = null;
+  for (const line of lines.slice(1)) {
+    const n = /^(\d+)\.\s+(.*)$/.exec(line);
+    if (n) {
+      cur = { n: n[1], title: n[2].trim(), url: '', snippet: '' };
+      results.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    const u = /^\s+(https?:\/\/\S+)\s*$/.exec(line);
+    if (u && !cur.url) { cur.url = u[1]; continue; }
+    if (line.trim()) cur.snippet += `${cur.snippet ? ' ' : ''}${line.trim()}`;
+  }
+  return { header, results };
+}
+
+function webSearchBody(obs) {
+  const { header, results } = webSearchResults(obs);
+  if (!results.length) return `<pre>${esc(obs || '(no output)')}</pre>`;
+  const head = header ? `<div class="whead">${esc(header)}</div>` : '';
+  const rows = results.map((r) => {
+    const title = r.url
+      ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`
+      : esc(r.title);
+    const url = r.url ? `<a class="wurl" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>` : '';
+    const snippet = r.snippet ? `<div class="wsnip">${esc(r.snippet)}</div>` : '';
+    return `<div class="wrow"><div class="wtitle">${title}</div>${url}${snippet}</div>`;
+  }).join('');
+  return `<div class="webres">${head}${rows}</div>`;
+}
+
 function toolCard(ev) {
   const kind = KIND[ev.tool] || 'k-bash';
   const [st, label] = toolState(ev.observation);
@@ -525,7 +576,9 @@ function toolCard(ev) {
     `<span class="ticon">${kind === 'k-bash' ? '›_' : kind === 'k-read' ? 'eye' : kind === 'k-web' ? '↗' : '✎'}</span>` +
     `<span class="tname">${esc(ev.tool)}</span><span class="targ" title="${esc(shortArg(ev.tool, ev.argText))}">${esc(shortArg(ev.tool, ev.argText))}</span>` +
     `<span class="tstate ${st}">${label}</span><span class="chev">▶</span>`));
-  c.appendChild(el('div', 'tbody', `<pre>${esc(ev.observation || '(no output)')}</pre>`));
+  c.appendChild(el('div', 'tbody', ev.tool === 'web_search'
+    ? webSearchBody(ev.observation)
+    : `<pre>${esc(ev.observation || '(no output)')}</pre>`));
   c.querySelector('.thead').addEventListener('click', () => c.classList.toggle('open'));
   return c;
 }

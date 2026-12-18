@@ -299,9 +299,16 @@ export function renderToolEvent(ev, { preview = true, cols = null, verbose = fal
   const w = why === false ? '' : String(ev.why ?? '').trim();
   if (w) parts.push(`${c.gray('  ⎿')} ${c.gray(c.italic(`why: ${w}`))}`);
   if (preview && ev.preview) parts.push(String(ev.preview));
-  parts.push(renderObservation(ev.observation, verbose
-    ? { maxLines: 24, maxChars: 1200, denied: !!ev.denied, obsIndex, headOnlyMax: CARDS.VERBOSE_SHOW, head: CARDS.VERBOSE_HEAD, tail: CARDS.VERBOSE_TAIL }
-    : { denied: !!ev.denied, obsIndex }));
+  // A search result IS the answer the user asked for: showing the first
+  // result plus a "+12 hidden lines" note buries the sources. Keep the whole
+  // ranked list (up to 10 results = ~31 lines) instead of the generic 5-line
+  // observation window; other tools keep the collapse policy.
+  const webSearch = ev.tool === 'web_search';
+  parts.push(renderObservation(ev.observation, webSearch
+    ? { maxLines: 64, maxChars: 1200, denied: !!ev.denied, obsIndex }
+    : verbose
+      ? { maxLines: 24, maxChars: 1200, denied: !!ev.denied, obsIndex, headOnlyMax: CARDS.VERBOSE_SHOW, head: CARDS.VERBOSE_HEAD, tail: CARDS.VERBOSE_TAIL }
+      : { denied: !!ev.denied, obsIndex }));
   return parts.join('\n');
 }
 

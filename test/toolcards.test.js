@@ -154,3 +154,12 @@ test('renderToolEvent passes obsIndex to the hint', () => {
   const out = renderToolEvent(ev, { obsIndex: 2 });
   assert.match(out, /\/copy 2 for all/);
 });
+
+test('renderToolEvent: web_search keeps every ranked result on screen', () => {
+  const results = Array.from({ length: 5 }, (_, i) => `${i + 1}. Result ${i + 1}\n   https://example.com/${i + 1}\n   Snippet ${i + 1}.`).join('\n');
+  const out = renderToolEvent({ tool: 'web_search', argText: '"node docs"', observation: `SEARCH "node docs" — top 5 results (Bing RSS):\n${results}` });
+  assert.match(out, /5\. Result 5/);
+  assert.match(out, /https:\/\/example\.com\/5/);
+  assert.match(out, /Snippet 5\./);
+  assert.doesNotMatch(out, /hidden lines/);
+});

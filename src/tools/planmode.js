@@ -28,6 +28,8 @@ export const PLAN_TOOLS = new Set([
   'go_to_def',
   'find_refs',
   'impact',
+  'harness_inspect', // self-inventory (read-only, v0.70)
+  'workspace_list', // mounted roots (read-only, v0.70)
   'web_search', // docs lookup (read-only, safe-flagged)
   'web_fetch',
   'skill', // loading a playbook is read-only; its allowed-tools still bind

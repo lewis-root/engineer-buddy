@@ -10,6 +10,7 @@
 //   - per-turn tool call caps + one protocol-repair retry (v0.2 heritage)
 import { extractJson, tryRepairJson, looksTruncatedJson, debugLog, truncate } from '../util.js';
 import { describeTools } from './agent.js';
+import { buildEnvironmentContext } from './environment.js';
 import { describeSkillCatalog } from '../skills/loader.js';
 import { PLAN_TOOLS, planModePrompt } from '../tools/planmode.js';
 import { evaluatePermission, matchingRule, auditTrail } from '../permissions.js';
@@ -66,7 +67,7 @@ export function isContextOverflow(e) {
   );
 }
 
-export function buildSystemPrompt({ harness, tools, skills = [], planMode = false, repoMap = '' }) {
+export function buildSystemPrompt({ harness, tools, skills = [], planMode = false, repoMap = '', environment = '' }) {
   // Plan mode swaps the visible tool list right here: only research tools +
   // exit_plan stay; normal mode hides exit_plan so the model never sees a
   // tool it cannot use. (Filtering lives here so no caller can forget it.)
@@ -78,6 +79,7 @@ export function buildSystemPrompt({ harness, tools, skills = [], planMode = fals
   const map = String(repoMap || '').trim();
   return [
     PROTOCOL_PREAMBLE,
+    ...(environment ? ['', environment] : []),
     // Repo map (aider-style): orientation before the first research step —
     // the model sees the repo's shape and top symbols without burning a
     // fs_list step on it. A hint, never the truth (files move).
@@ -127,6 +129,7 @@ export function createChat({
   permissions = null, // rules engine (src/permissions.js) — deny/allow/defaultMode policy
   yolo = false, // /yolo or CLI flag — flips remaining 'ask' verdicts to allow
   root = process.cwd(), // workspace root — the audit trail lives here
+  environment = null, // per-turn facts block (date/timezone/cwd/roots/sandbox); null = derive from root
   effort = null, // mutable { level, maxSteps, maxTokens } — /effort low|medium|high retunes the loop live
   streaming = null, // mutable { enabled: boolean } — /stream on|off; deltas flow only when truthy-enabled AND onStream is set
   onStream = null, // (fragment: string) => void — raw gateway deltas as they arrive (TUI thought line); null = buffered chat
@@ -138,6 +141,7 @@ export function createChat({
   onEvent = () => {},
 }) {
   const byName = new Map(tools.map((t) => [t.name, t]));
+  const environmentText = environment == null ? buildEnvironmentContext({ root }) : String(environment);
   const alwaysApproved = new Set(); // tools the user said "always" for
   let messages = []; // {role, content}; system prompt inserted lazily
   let compactCount = 0;
@@ -224,7 +228,7 @@ export function createChat({
   const systemMsg = () => {
     const plan = modes?.plan === true;
     const map = typeof repoMap === 'function' ? repoMap() : repoMap || '';
-    return { role: 'system', content: buildSystemPrompt({ harness, tools, skills, planMode: plan, repoMap: map }) };
+    return { role: 'system', content: buildSystemPrompt({ harness, tools, skills, planMode: plan, repoMap: map, environment: environmentText }) };
   };
 
   const historyChars = () => messages.reduce((n, m) => n + m.content.length, 0);
@@ -953,7 +957,7 @@ export function createChat({
     const skillsBlock = describeSkillCatalog(skills).length;
     const map = typeof repoMap === 'function' ? repoMap() : repoMap || '';
     const repoMapLen = String(map || '').length;
-    const system = buildSystemPrompt({ harness, tools, skills, planMode: plan, repoMap: map }).length;
+    const system = buildSystemPrompt({ harness, tools, skills, planMode: plan, repoMap: map, environment: environmentText }).length;
     return {
       parts: {
         systemprompt,

@@ -272,6 +272,7 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
       const { args, note } = buildCommand(runner, { file, name, rerunFiles, rerunPattern });
       const t0 = Date.now();
       let res;
+      let stdout = '';
       try {
         // Strip the parent's node:test context marker — a `node --test`
         // child spawned from inside another node:test run would otherwise
@@ -280,15 +281,23 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
         delete childEnv.NODE_TEST_CONTEXT;
         const r = spawnSync(runner.cmd, args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, env: childEnv });
         const durationMs = Date.now() - t0;
-        const stdout = `${r.stdout || ''}\n${r.stderr || ''}`;
+        stdout = `${r.stdout || ''}\n${r.stderr || ''}`;
         res = parseResults(runner.kind, stdout, { durationMs, timedOut: r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM', code: r.status ?? 1 });
         res.output = stdout.length > TEST_OBS_TAIL ? stdout.slice(-TEST_OBS_TAIL) : stdout;
       } catch (e) {
         return `ERROR: test run failed to start: ${e.message}`;
       }
-      if (runner.kind === 'node' && (name || rerunPattern) && res.total !== null && res.passed === 0 && res.failed === 0 && res.skipped >= res.total) {
-        res.ok = false;
-        res.summary += ' — no tests executed; they may not match or may be skipped';
+      if (runner.kind === 'node' && (name || rerunPattern)) {
+        // node --test with a name pattern that matches nothing still reports
+        // the FILE as one passing test. A targeted run whose only ✔ lines are
+        // file names did not execute a test — say so instead of green-lighting.
+        const passedLines = [...stdout.matchAll(/^✔ (.+?) \([\d.]+ms\)$/gm)].map((m) => m[1].trim());
+        const onlyFileLevel = passedLines.length > 0 && passedLines.every((n) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(n));
+        const noneExecuted = (res.total !== null && res.passed === 0 && res.failed === 0 && res.skipped >= res.total) || onlyFileLevel;
+        if (noneExecuted) {
+          res.ok = false;
+          res.summary += ' — no tests executed; they may not match or may be skipped';
+        }
       }
       // Remember failures for rerun. Names carry over as a --test-name-pattern
       // (works suite-wide); a per-file list is only used when EVERY failure

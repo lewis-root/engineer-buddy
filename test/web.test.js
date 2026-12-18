@@ -276,6 +276,32 @@ test('web_search: uses Bing RSS first and labels the provider', async () => {
   assert.ok(fetchImpl.calls[0].includes('format=rss'));
 });
 
+test('parseBingRss: clips a runaway snippet so later results survive the card', () => {
+  const xml = `<rss><channel>
+<item><title>One</title><link>https://example.com/1</link><description>${'x'.repeat(2000)}</description></item>
+<item><title>Two</title><link>https://example.com/2</link><description>short</description></item>
+</channel></rss>`;
+  const results = parseBingRss(xml, { limit: 5 });
+  assert.equal(results.length, 2);
+  assert.ok(results[0].snippet.length <= 300, results[0].snippet.length);
+  assert.equal(results[1].title, 'Two');
+  assert.equal(results[1].snippet, 'short');
+});
+
+test('web_search: RSS titles and snippets collapse newlines into one card line', async () => {
+  const rss = `<?xml version="1.0"?><rss><channel>
+<item><title>Line one
+Line two</title><link>https://example.com/a</link><description>First line
+second line</description></item>
+</channel></rss>`;
+  const fetchImpl = fakeFetch([['bing.com/search', { type: 'application/rss+xml', body: rss }]]);
+  const [webSearch] = buildWebTools({ fetchImpl });
+  const out = await webSearch.run({ query: 'line breaks' });
+  assert.ok(out.includes('1. Line one Line two'), out);
+  assert.ok(out.includes('   First line second line'), out);
+  assert.equal(out.split('\n').filter((l) => l.trim() && !l.startsWith('SEARCH')).length, 3);
+});
+
 test('web_search: falls back to DuckDuckGo HTML when Bing RSS is empty', async () => {
   const fetchImpl = fakeFetch([
     ['bing.com/search', { type: 'application/rss+xml', body: '<rss><channel></channel></rss>' }],

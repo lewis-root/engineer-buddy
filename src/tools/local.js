@@ -12,9 +12,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { BuddyError, truncate, baseSpawnEnv } from '../util.js';
 import { LocalRepo } from './repo.js';
-import { isAgentDeniedPath } from '../harness/scaffold.js';
+import { isAgentDeniedPath, validateHarnessProposal, applyHarnessProposal, loadHarness } from '../harness/scaffold.js';
 import { renderTextDiff, renderDiff, diffLines } from '../terminal/difflib.js';
 import { createTestTool } from './testrunner.js';
+import { addProjectDir, removeProjectDir, aliasFor, pickAlias, MAX_EXTRA_ROOTS } from './roots.js';
 import { createSymbolIndexProvider, searchDefs, formatDef, findRefsIn } from '../agent/symbols.js';
 import { buildGitTool } from './gittool.js';
 import { buildGitWriteTool } from './gitwrite.js';
@@ -264,9 +265,10 @@ export class LocalScope {
     // "<alias>/relative/path". Main-root paths keep working exactly as before
     // (an alias must not shadow an existing main-root entry — addRoot checks).
     this.extra = new Map(); // alias → LocalRepo
+    this._modes = new Map(); // alias → 'rw' | 'ro'
     for (const r of Array.isArray(extraRoots) ? extraRoots : []) {
       try {
-        this.addRoot(r?.alias, r?.path);
+        this.addRoot(r?.alias, r?.path, { mode: r?.mode });
       } catch {
         /* a broken configured root degrades to absent — never blocks startup */
       }
@@ -282,7 +284,7 @@ export class LocalScope {
   /** Register one extra root under an alias (lowercase [a-z0-9_-], ≤24 chars).
    *  Refuses alias collisions and main-root shadowing (a file or directory
    *  with the same name lives in the main workspace). */
-  addRoot(alias, absPath) {
+  addRoot(alias, absPath, { mode = 'rw' } = {}) {
     const a = String(alias || '').trim().toLowerCase();
     if (!/^[a-z0-9_-]{1,24}$/.test(a)) throw new BuddyError(`bad alias "${alias}" — use 1-24 chars of [a-z0-9_-]`, { code: 'BAD_ALIAS' });
     if (a === '.' || this.extra.has(a)) throw new BuddyError(`alias "${a}" is already a workspace root`, { code: 'ALIAS_TAKEN' });
@@ -290,18 +292,36 @@ export class LocalScope {
       throw new BuddyError(`"${a}" already exists in the main workspace — pick a different alias (/add-dir <path> <alias>)`, { code: 'ALIAS_CLASH' });
     }
     this.extra.set(a, new LocalRepo(absPath));
+    this._modes.set(a, mode === 'ro' ? 'ro' : 'rw');
     return a;
   }
 
   /** Forget one extra root. Returns true when an alias was actually removed. */
   removeRoot(alias) {
-    return this.extra.delete(String(alias || '').trim().toLowerCase());
+    const a = String(alias || '').trim().toLowerCase();
+    this._modes.delete(a);
+    return this.extra.delete(a);
+  }
+
+  /** Access mode for an alias (the main root is always read-write). */
+  rootMode(alias) {
+    return this._modes.get(String(alias || '').trim().toLowerCase()) || 'rw';
+  }
+
+  /** Refuse a write into a read-only mounted root. */
+  _assertWritable(rel) {
+    const { repo } = this._rootFor(rel);
+    if (repo === this.repo) return;
+    const alias = [...this.extra.entries()].find(([, r]) => r === repo)?.[0];
+    if (alias && this.rootMode(alias) === 'ro') {
+      throw new BuddyError(`workspace root "${alias}" is read-only — remove it with /add-dir remove ${alias}, then re-add it read-write if edits are intended`, { code: 'READ_ONLY_ROOT' });
+    }
   }
 
   /** The alias→path table (for /add-dir listing and tool descriptions). */
   rootsInfo() {
     if (!this.extra.size) return '';
-    return ` Additional workspace roots (added via /add-dir): ${[...this.extra.entries()].map(([a, r]) => `${a}/ → ${r.root}`).join(', ')}. Address files inside them as "<alias>/relative/path".`;
+    return ` Additional workspace roots (added via /add-dir): ${[...this.extra.entries()].map(([a, r]) => `${a}/ → ${r.root}${this.rootMode(a) === 'ro' ? ' (read-only)' : ''}`).join(', ')}. Address files inside them as "<alias>/relative/path".`;
   }
 
   /** Split "alias/rest" into its repo + remainder (main root when no alias). */
@@ -317,7 +337,7 @@ export class LocalScope {
     const { repo, rest } = this._rootFor(rel);
     const abs = path.resolve(repo.root, rest || '.');
     if (abs !== repo.root && !abs.startsWith(repo.root + path.sep)) {
-      throw new BuddyError(`path escapes root: ${rel} — only the workspace root${this.extra.size ? ' and mounted extra roots' : ''} are editable. Recover: clone/copy the repo into the workspace, or rerun buddy with --add-dir <abs-path>, or mount it in .buddy/settings.json under permissions.additionalDirectories`, { code: 'PATH_ESCAPE' });
+      throw new BuddyError(`path escapes root: ${rel} — only the workspace root${this.extra.size ? ' and mounted extra roots' : ''} are editable. Recover: call workspace_add (read-only for a review), use --add-dir <abs-path> (or /add-dir in the REPL), or add it to .buddy/settings.json permissions.additionalDirectories; do not tell the user to relaunch Buddy`, { code: 'PATH_ESCAPE' });
     }
     // Lexical containment alone follows symlinks outside the workspace.
     repo.resolveSafe(rest || '.');
@@ -334,11 +354,22 @@ export class LocalScope {
     return abs;
   }
 
+  /** Resolve a directory inside any mounted root for a tool cwd. */
+  resolveCwd(rel = '.') {
+    const p = String(rel || '.').trim() || '.';
+    this._guard(p);
+    const abs = this.resolveSafe(p);
+    let st;
+    try { st = fs.statSync(abs); } catch { throw new BuddyError(`no such directory: ${p}`, { code: 'NO_DIR' }); }
+    if (!st.isDirectory()) throw new BuddyError(`not a directory: ${p}`, { code: 'NOT_DIR' });
+    return abs;
+  }
+
   /** Reject protected/secret paths up front (alias remainder checked too —
    *  secrets and policy-denied files stay protected inside extra roots). */
   _guard(rel) {
     const p = String(rel || '');
-    if (!p || p.startsWith('/') || p.includes('..')) throw new BuddyError(`unsafe path "${p}" — paths must be workspace-relative (no leading /, no ..). For a repo outside this workspace: clone it into the workspace, or rerun buddy with --add-dir <abs-path>, or mount it in .buddy/settings.json under permissions.additionalDirectories, then address it as "<alias>/relative/path"`, { code: 'UNSAFE_PATH' });
+    if (!p || p.startsWith('/') || p.includes('..')) throw new BuddyError(`unsafe path "${p}" — paths must be workspace-relative (no leading /, no ..). For a repo outside this workspace: call workspace_add (read-only for a review), use --add-dir <abs-path> (or /add-dir in the REPL), or add it to .buddy/settings.json permissions.additionalDirectories, then address it as "<alias>/relative/path"`, { code: 'UNSAFE_PATH' });
     const { rest } = this._rootFor(p);
     if (isSecretPath(rest) || isSecretPath(p)) throw new BuddyError(`refusing to touch likely secrets: ${p}`, { code: 'SECRET_PATH' });
     if (isAgentDeniedPath(rest) || isAgentDeniedPath(p)) throw new BuddyError(`path is protected by policy: ${p}`, { code: 'DENIED_PATH' });
@@ -473,6 +504,7 @@ export class LocalScope {
   /** Overwrite or create a file (agent-scoped, policy-checked). */
   write(rel, content) {
     this._guard(rel);
+    this._assertWritable(rel);
     const abs = this.resolveSafe(rel);
     fs_mkdir(abs);
     const before = (() => { try { return require_read(abs); } catch { return ''; } })();
@@ -486,6 +518,7 @@ export class LocalScope {
   /** Replace an exact unique snippet (or all occurrences with replace_all). */
   replace(rel, find, replace, { replace_all = false } = {}) {
     this._guard(rel);
+    this._assertWritable(rel);
     const abs = this.resolveSafe(rel);
     let content;
     try {
@@ -512,6 +545,7 @@ export class LocalScope {
    *  match exactly once (or set replace_all), or NOTHING is written. */
   multiReplace(rel, edits) {
     this._guard(rel);
+    this._assertWritable(rel);
     const abs = this.resolveSafe(rel);
     let content;
     try {
@@ -535,6 +569,7 @@ export class LocalScope {
 
   append(rel, content) {
     this._guard(rel);
+    this._assertWritable(rel);
     const abs = this.resolveSafe(rel);
     fs_mkdir(abs);
     let before = '';
@@ -566,6 +601,52 @@ function fmtResult(r) {
  * Build the local tool set.
  * @returns tools with {name, description, args, run, risky?, render?}
  */
+/** A read-only inventory of Buddy's own capabilities. The model can see which
+ *  tools exist, what they cost, what is mounted, and what it has already
+ *  learned — without guessing or asking the user to describe the harness. */
+export function buildHarnessInspectTool({ scope, tools = [], skills = [], sandbox = null, lsp = null } = {}) {
+  return {
+    name: 'harness_inspect',
+    description: 'Inspect your own harness: registered tools (name + risk), skills, mounted workspace roots, sandbox/LSP state, harness files and carried lessons. Read-only; use it before saying a capability is missing.',
+    args: '{}',
+    render: () => 'harness_inspect',
+    run: async () => {
+      const lines = [];
+      lines.push(`Workspace: ${scope.root}`);
+      lines.push(`Sandbox: ${sandbox?.enabled ? `ON (${sandbox.backend || 'active'})` : 'off'}`);
+      lines.push(`LSP: ${lsp?.on ? 'on' : 'off'}`);
+      const allTools = tools.some((t) => t.name === 'harness_inspect')
+        ? tools
+        : [...tools, { name: 'harness_inspect', description: 'this inventory (read-only)' }];
+      lines.push(`Tools (${allTools.length}):`);
+      for (const t of allTools) {
+        const flags = [t.risky ? 'risky' : null, t.riskyWhen ? 'gated' : null].filter(Boolean).join(',');
+        lines.push(`- ${t.name}${flags ? ` [${flags}]` : ''}: ${truncate(String(t.description || '').replace(/\s+/g, ' '), 120)}`);
+      }
+      lines.push(`Skills (${skills.length}): ${skills.map((s) => s.name).join(', ') || '(none)'}`);
+      const roots = [`- . → ${scope.root} (rw)`];
+      for (const [a, r] of scope.extra) roots.push(`- ${a}/ → ${r.root} (${scope.rootMode(a)})`);
+      lines.push('Workspace roots:', ...roots);
+      const harnessDir = path.join(scope.root, '.buddy', 'harness');
+      const files = [];
+      try {
+        for (const f of fs.readdirSync(harnessDir)) {
+          if (!f.endsWith('.md')) continue;
+          try { files.push(`${f} (${fs.statSync(path.join(harnessDir, f)).size}b)`); } catch { /* unreadable */ }
+        }
+      } catch { /* no harness yet */ }
+      lines.push(`Harness files: ${files.join(', ') || '(none yet)'}`);
+      let lessons = 0;
+      try {
+        lessons = (fs.readFileSync(path.join(harnessDir, 'EXPERIENCE.md'), 'utf8').match(/^- lesson:/gm) || []).length;
+      } catch { /* no experience file */ }
+      lines.push(`Carried lessons: ${lessons}`);
+      lines.push('Gap protocol: if a capability is genuinely missing, say exactly what tool would close it and why — then use harness_propose (or /learn after the task) instead of pretending the capability exists.');
+      return lines.join('\n');
+    },
+  };
+}
+
 export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { latest: null }, symbolIndex = null, lspEnabled = true, lspServers = null, sandbox = null } = {}) {
   const testTool = createTestTool({ root: scope.root });
   const gitTool = buildGitTool({ root: scope.root });
@@ -1001,17 +1082,92 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
       },
     },
     {
+      name: 'workspace_add',
+      description:
+        'Mount another directory into this session as "<alias>/relative/path". Use this when the user asks you to review or work on a project outside the current workspace — do NOT tell them to relaunch Buddy. mode:"ro" is the safe choice for reviews; mode:"rw" is required for edits. The mount persists in .buddy/settings.json and asks for approval.',
+      args: '{"path":"/home/me/other-project","alias":"other","mode":"ro"}',
+      risky: true,
+      render: (a) => `workspace_add ${a?.path}${a?.mode ? ` (${a.mode})` : ''}`,
+      run: async ({ path: rawPath, alias, mode = 'ro' } = {}) => {
+        if (!rawPath) return 'ERROR: path required (absolute or relative to the workspace root)';
+        if (scope.extra.size >= MAX_EXTRA_ROOTS) return `ERROR: workspace root cap reached (${MAX_EXTRA_ROOTS}) — remove one with workspace_remove first`;
+        const abs = path.isAbsolute(String(rawPath)) ? path.resolve(String(rawPath)) : path.resolve(scope.root, String(rawPath));
+        let st;
+        try { st = fs.statSync(abs); } catch { return `ERROR: no such directory: ${abs}`; }
+        if (!st.isDirectory()) return `ERROR: not a directory: ${abs}`;
+        const existing = [...scope.extra.entries()].find(([, r]) => r.root === abs);
+        if (existing) return `already mounted as "${existing[0]}/" (${scope.rootMode(existing[0])}) — address files as "${existing[0]}/relative/path"`;
+        const want = mode === 'rw' ? 'rw' : 'ro';
+        const a = String(alias || '').trim() || pickAlias(aliasFor(abs), new Set(scope.extra.keys()), scope.root);
+        try {
+          scope.addRoot(a, abs, { mode: want });
+        } catch (e) {
+          return `ERROR: ${e.message}`;
+        }
+        try { addProjectDir(scope.root, abs, { mode: want }); } catch { /* session mount still works if settings are read-only */ }
+        if (sandbox && Array.isArray(sandbox.bindRoots)) sandbox.bindRoots.push({ path: abs, mode: want });
+        return `mounted "${a}/" → ${abs} (${want === 'ro' ? 'read-only' : 'read-write'}). Address files as "${a}/relative/path"; fs_read/fs_search/glob cover it now.${want === 'ro' ? ' Writes are refused until it is re-added rw.' : ''}`;
+      },
+    },
+    {
+      name: 'workspace_list',
+      description: 'List the workspace roots this session can address. Main-root paths have no prefix; extra roots use "<alias>/relative/path".',
+      args: '{}',
+      render: () => 'workspace_list',
+      run: async () => {
+        const rows = [`- . → ${scope.root} (rw)`];
+        for (const [a, r] of scope.extra) rows.push(`- ${a}/ → ${r.root} (${scope.rootMode(a)})`);
+        return rows.join('\n');
+      },
+    },
+    {
+      name: 'workspace_remove',
+      description: 'Unmount an extra workspace root by alias. This does not delete the directory; it only removes access from this session and the project settings.',
+      args: '{"alias":"other"}',
+      risky: true,
+      render: (a) => `workspace_remove ${a?.alias || ''}`,
+      run: async ({ alias } = {}) => {
+        const a = String(alias || '').trim().toLowerCase();
+        if (!a) return 'ERROR: alias required (workspace_list shows aliases)';
+        const repo = scope.extra.get(a);
+        if (!repo) return `ERROR: no extra root named "${a}" — workspace_list shows what is mounted`;
+        const abs = repo.root;
+        scope.removeRoot(a);
+        if (sandbox && Array.isArray(sandbox.bindRoots)) sandbox.bindRoots = sandbox.bindRoots.filter((r) => r.path !== abs);
+        try { removeProjectDir(scope.root, abs); } catch { /* session unmount already happened */ }
+        return `unmounted "${a}/" (${abs}); the directory itself is untouched`;
+      },
+    },
+    {
+      name: 'harness_propose',
+      description:
+        'Propose ONE durable harness edit when a task proves an instruction, memory entry, tool-guidance line or skill is missing or wrong. Allowed paths: systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/<name>/*.md. The proposal is validated (size caps, no grader vocabulary, triggered skills referenced) and backed up; it asks for approval. Most tasks should propose nothing.',
+      args: '{"path":"tool_guidance.md","content":"full new file content"}',
+      risky: true,
+      render: (a) => `harness_propose ${a?.path || ''}`,
+      run: async ({ path: relPath, content } = {}) => {
+        const rel = String(relPath || '').trim();
+        if (!rel || typeof content !== 'string') return 'ERROR: path and content (full file text) are required';
+        let current = {};
+        try { current = loadHarness(scope.root); } catch { /* first run */ }
+        const errors = validateHarnessProposal({ [rel]: content }, current);
+        if (errors.length) return `ERROR: proposal rejected:\n- ${errors.join('\n- ')}`;
+        const applied = applyHarnessProposal(scope.root, { [rel]: content });
+        return `harness updated: ${applied.join(', ')} (a timestamped backup was written under .buddy/harness/backups/)`;
+      },
+    },
+    {
       name: 'bash',
       get description() {
         const base =
-          'Run ONE simple command (no pipes/redirects/chains/sudo/network; git is read-only here — commit/merge/rebase via the git_write tool). Use for tests, builds, version checks, read-only git (status/diff/log/branch/show). Reads, tests and builds run without approval; destructive commands (rm, git checkout --/restore) pause for the user.';
+          'Run ONE simple command (no pipes/redirects/chains/sudo/network; git is read-only here — commit/merge/rebase via the git_write tool). Use for tests, builds, version checks, read-only git (status/diff/log/branch/show). Reads, tests and builds run without approval; destructive commands (rm, git checkout --/restore) pause for the user. Optional cwd:"alias/subdir" runs the command inside an extra workspace root (or a subdir of this one).';
         // Live getter: /sandbox toggles mid-session and the next system-prompt
         // build already tells the model the boundary changed.
         return sandbox && sandbox.enabled
           ? `${base} SANDBOX IS ON: every run has NO network (DNS/sockets fail instantly) and HOME is an empty sandbox dir — do not attempt fetches or network diagnostics; local files, builds and tests still work.`
           : base;
       },
-      args: '{"command":"npm test"}',
+      args: '{"command":"npm test","cwd":"other"}',
       // v0.64.1: the GATE is per command (riskyWhen) — reads/tests/builds run
       // silent, only rm-family and work-discarding git ask. `risky: true`
       // STAYS for the why-contract (every command is a decision) and the
@@ -1019,8 +1175,14 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
       // subagents.js both prefer it when present). See BASH_DANGER above.
       risky: true,
       riskyWhen: (a) => isDangerousBash(a?.command),
-      render: (a) => `bash ${a?.command}`,
-      run: async ({ command }, ctx = {}) => fmtResult(await runBash(command, { cwd: scope.root, timeoutMs: bashTimeoutMs, signal: ctx.signal, sandbox: sandbox ? sandbox.spawnOverrides() : null })),
+      render: (a) => `bash ${a?.command}${a?.cwd ? ` @${a.cwd}` : ''}`,
+      run: async ({ command, cwd }, ctx = {}) => {
+        let runCwd = scope.root;
+        if (cwd != null && String(cwd).trim()) {
+          try { runCwd = scope.resolveCwd(String(cwd)); } catch (e) { return `ERROR: ${e.message}`; }
+        }
+        return fmtResult(await runBash(command, { cwd: runCwd, timeoutMs: bashTimeoutMs, signal: ctx.signal, sandbox: sandbox ? sandbox.spawnOverrides(runCwd) : null }));
+      },
     },
   ];
 }

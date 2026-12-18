@@ -80,7 +80,7 @@ export function blockedHost(hostname) {
 }
 
 function stripTags(s) {
-  return decodeEntities(String(s ?? '').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').trim());
+  return decodeEntities(String(s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
 }
 
 /** Unwrap DuckDuckGo redirect links (//duckduckgo.com/l/?uddg=<enc>) to real URLs. */
@@ -165,6 +165,15 @@ function safeHttpUrl(href) {
   }
 }
 
+const TITLE_MAX = 160;
+const SNIPPET_MAX = 300;
+
+/** One verbose Bing snippet must not evict the other ranked results. */
+function clipResult(r) {
+  const clip = (s, n) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+  return { ...r, title: clip(r.title, TITLE_MAX), snippet: clip(r.snippet || '', SNIPPET_MAX) };
+}
+
 function dedupeResults(results, limit) {
   const seen = new Set();
   const out = [];
@@ -173,7 +182,7 @@ function dedupeResults(results, limit) {
     const key = r.url.replace(/\/$/, '');
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(r);
+    out.push(clipResult(r));
     if (out.length >= limit) break;
   }
   return out;

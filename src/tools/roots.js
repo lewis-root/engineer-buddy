@@ -62,36 +62,69 @@ export function pickAlias(base, existingAliases, mainRoot) {
   return `${base}-${Date.now()}`;
 }
 
-function readDirsFrom(file) {
+function readPermissionsFrom(file) {
   try {
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
     const a = j?.permissions?.additionalDirectories;
-    return Array.isArray(a) ? a.map((d) => String(d)).filter((d) => d.trim()) : [];
+    const m = j?.permissions?.additionalDirectoryModes;
+    const dirs = Array.isArray(a) ? a.map((d) => String(d)).filter((d) => d.trim()) : [];
+    const modes = {};
+    if (m && typeof m === 'object' && !Array.isArray(m)) {
+      for (const [k, v] of Object.entries(m)) {
+        if (v === 'ro' || v === 'rw') modes[path.resolve(String(k))] = v;
+      }
+    }
+    return { dirs, modes };
   } catch {
-    return [];
+    return { dirs: [], modes: {} };
   }
+}
+
+function readDirsFrom(file) {
+  return readPermissionsFrom(file).dirs;
 }
 
 /** The raw additionalDirectories lists: user + project + merged order. */
 export function listConfiguredDirs(root, { home = os.homedir() } = {}) {
-  const user = readDirsFrom(path.join(home, '.buddy', 'settings.json'));
-  const project = readDirsFrom(path.join(root, '.buddy', 'settings.json'));
-  return { user, project, merged: [...user, ...project] };
+  const userFile = readPermissionsFrom(path.join(home, '.buddy', 'settings.json'));
+  const projectFile = readPermissionsFrom(path.join(root, '.buddy', 'settings.json'));
+  const user = userFile.dirs;
+  const project = projectFile.dirs;
+  return {
+    user,
+    project,
+    merged: [...user, ...project],
+    userModes: userFile.modes,
+    projectModes: projectFile.modes,
+    modes: { ...userFile.modes, ...projectFile.modes },
+  };
 }
 
-/** Overwrite the PROJECT additionalDirectories list (other keys preserved). */
-export function saveProjectDirs(root, dirs) {
+/** Overwrite the PROJECT additionalDirectories list (other keys preserved).
+ *  `modes` is an optional abs-path → 'rw'|'ro' map; absent entries stay rw. */
+export function saveProjectDirs(root, dirs, modes = null) {
   const list = (Array.isArray(dirs) ? dirs : []).map(String).filter((d) => d.trim()).slice(0, MAX_EXTRA_ROOTS);
-  updateProjectSetting(root, { permissions: { additionalDirectories: list } });
+  const current = listConfiguredDirs(root).projectModes;
+  const nextModes = {};
+  for (const d of list) {
+    const abs = path.resolve(d);
+    const mode = modes && modes[abs];
+    const chosen = mode === 'ro' || mode === 'rw' ? mode : current[abs];
+    if (chosen === 'ro') nextModes[abs] = 'ro';
+  }
+  updateProjectSetting(root, { permissions: { additionalDirectories: list, additionalDirectoryModes: nextModes } });
   return list;
 }
 
 /** Append one abs dir to the project list (idempotent). */
-export function addProjectDir(root, absPath) {
-  const { project } = listConfiguredDirs(root);
+export function addProjectDir(root, absPath, { mode = 'rw' } = {}) {
+  const { project, projectModes } = listConfiguredDirs(root);
   const abs = path.resolve(String(absPath));
-  if (project.some((d) => path.resolve(d) === abs)) return project;
-  return saveProjectDirs(root, [...project, abs]);
+  if (project.some((d) => path.resolve(d) === abs)) {
+    if (mode === 'ro' && projectModes[abs] !== 'ro') saveProjectDirs(root, project, { ...projectModes, [abs]: 'ro' });
+    return project;
+  }
+  return saveProjectDirs(root, [...project, abs], { ...projectModes, [abs]: mode === 'ro' ? 'ro' : 'rw' });
 }
 
 /** Remove one abs dir from the project list. Returns { list, removed }. */
@@ -109,7 +142,9 @@ export function removeProjectDir(root, absPath) {
  * block startup), aliases derived + deduped, capped at MAX_EXTRA_ROOTS.
  */
 export function buildExtraRoots(root, dirs = null, { home = os.homedir() } = {}) {
-  const merged = Array.isArray(dirs) ? dirs : listConfiguredDirs(root, { home }).merged;
+  const configured = listConfiguredDirs(root, { home });
+  const merged = Array.isArray(dirs) ? dirs : configured.merged;
+  const modes = configured.modes;
   const out = [];
   const taken = new Set();
   for (const d of merged.slice(0, MAX_EXTRA_ROOTS * 2)) {
@@ -122,7 +157,7 @@ export function buildExtraRoots(root, dirs = null, { home = os.homedir() } = {})
     }
     const alias = dedupeAlias(aliasFor(abs), taken);
     taken.add(alias);
-    out.push({ alias, path: abs });
+    out.push({ alias, path: abs, mode: modes[abs] === 'ro' ? 'ro' : 'rw' });
   }
   return out;
 }

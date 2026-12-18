@@ -15,8 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createChat } from '../agent/chat.js';
+import { buildEnvironmentContext } from '../agent/environment.js';
 import { loadAgents } from '../agent/subagents.js';
-import { LocalScope, buildLocalTools, runBash } from '../tools/local.js';
+import { LocalScope, buildLocalTools, buildHarnessInspectTool, runBash } from '../tools/local.js';
 import { buildComputerTool } from '../tools/computer.js';
 import { retraceRecord } from '../tools/timetravel.js';
 import { makeSandboxContext, parseSandboxArgs, renderSandboxStatus, dockerProfile } from '../tools/sandbox.js';
@@ -290,6 +291,10 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   // reads it on every call; /sandbox flips the same object mid-session.
   const sandbox = makeSandboxContext(root);
   sandbox.enabled = getChatSetting(root, 'sandbox', false) === true;
+  sandbox.bindRoots = [
+    { path: scope.root, mode: 'rw' },
+    ...[...scope.extra.entries()].map(([alias, repo]) => ({ path: repo.root, mode: scope.rootMode(alias) })),
+  ];
   // LSP default-on (v0.62.0 — the capability audit's gap #6): the chat.lsp
   // knob is read HERE, at the one assembly point every surface shares
   // (REPL, one-shot, channels) — before this wave the tools' error message
@@ -349,9 +354,10 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   // User-defined tools (.buddy/tools/<name>/) — sandboxed child-process tools
   // (v0.14.0). They can never shadow built-ins, task, skills or MCP tools.
   const { tools: userTools, warnings: userToolWarnings } = loadUserTools(root, {
-    extraNames: new Set([...base, ghTool, taskTool, skillTool, ...mcpTools, ...(exitPlanTool ? [exitPlanTool] : [])].map((t) => t.name)),
+    extraNames: new Set([...base, ghTool, taskTool, skillTool, ...mcpTools, ...(exitPlanTool ? [exitPlanTool] : []), { name: 'harness_inspect' }].map((t) => t.name)),
   });
   const tools = [...base, computerTool, ghTool, taskTool, skillTool, ...(exitPlanTool ? [exitPlanTool] : []), ...mcpTools, ...userTools];
+  tools.push(buildHarnessInspectTool({ scope, tools, skills, sandbox, lsp: lspInfo }));
   return { scope, tools, todoState, mcp, shells, skills, userToolWarnings, extraRoots, reporters, sandbox, plugins: installedPlugins, pluginWarnings, lsp: lspInfo };
 }
 
@@ -392,9 +398,20 @@ export async function createBuddySession({ root = process.cwd(), router, yolo = 
   // holds; a positive integer re-arms a global cap for tools that declare none.
   const toolCap = resolveToolCallCap(getChatSetting(root, 'toolCallCap'));
   if (toolCap.note) console.error(c.dim(`  ↳ ${toolCap.note}`));
+  // Environment facts (date/timezone/cwd/roots/sandbox) are rebuilt once per
+  // session and injected into every system prompt. Without this the model
+  // treats its training cutoff as today and guesses the year.
+  const environment = buildEnvironmentContext({
+    root,
+    extraRoots: [...scope.extra.entries()].map(([alias, repo]) => ({ alias, path: repo.root, mode: scope.rootMode?.(alias) || 'rw' })),
+    sandbox,
+    version: VERSION,
+    lsp: lspInfo.on,
+    toolCount: tools.length,
+  });
   // todoState is shared: the todo tool writes it (local.js), compaction reads
   // it (todo v2 plan anchor) — one object, one truth.
-  const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, providerRoles: getChatSetting(root, 'providerRoles', null), refinement: getChatSetting(root, 'refinement', null), whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true });
+  const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, environment, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, providerRoles: getChatSetting(root, 'providerRoles', null), refinement: getChatSetting(root, 'refinement', null), whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true });
   if (resumeFrom) {
     for (const m of resumeMessages(loadSession(resumeFrom))) session.messages.push(m);
   }
@@ -429,7 +446,7 @@ function makeRenderer({ quiet = false, toolByName = new Map(), verbosity = 'summ
     if (level() === 'silent' && ev.type !== 'say' && ev.type !== 'error') return;
     if (ev.type === 'say') {
       console.log(`\n${SEM.narrate('●')} ${c.bold('Buddy')}`);
-      console.log(renderMarkdown(ev.text, { color: PALETTE }));
+      console.log(renderMarkdown(ev.text, { color: PALETTE, width: process.stdout.columns || 80 }));
       console.log('');
     } else if (ev.type === 'tool') {
       if (ev.tool === 'todo' && Array.isArray(ev.args?.items)) {
@@ -604,7 +621,8 @@ export async function runOneShot({ router, root = process.cwd(), task, safe = fa
         const slim = {
           type: ev.type,
           ...(ev.tool ? { tool: ev.tool, argText: ev.argText || undefined } : {}),
-          ...(ev.type === 'tool' ? { observation: truncate(ev.observation || '', 400) } : {}),
+          // Search results are the answer; 400 chars kept only the first hit.
+          ...(ev.type === 'tool' ? { observation: truncate(ev.observation || '', ev.tool === 'web_search' ? 8000 : 400) } : {}),
           ...(ev.type === 'say' ? { text: ev.text } : {}),
           ...(ev.type === 'error' ? { text: ev.text || ev.message || 'error' } : {}),
           // v0.44.0 — sub-agent + MCP narration rides the stream too.
@@ -939,7 +957,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           bg.denied = turnDenied;
           bg.errors = turnErrors;
           try {
-            recorder?.append({ type: 'tool', tool: ev.tool, args: { _preview: truncate(JSON.stringify(ev.args), 160) }, ...(retraceRecord(ev.tool, ev.args) ? { retrace: retraceRecord(ev.tool, ev.args) } : {}), observation: truncate(ev.observation, 1200), denied: ev.denied, ...(ev.why ? { why: ev.why } : {}) });
+            recorder?.append({ type: 'tool', tool: ev.tool, args: { _preview: truncate(JSON.stringify(ev.args), 160) }, ...(retraceRecord(ev.tool, ev.args) ? { retrace: retraceRecord(ev.tool, ev.args) } : {}), observation: truncate(ev.observation, ev.tool === 'web_search' ? 8000 : 1200), denied: ev.denied, ...(ev.why ? { why: ev.why } : {}) });
           } catch {
             /* transcript is best-effort */
           }
@@ -978,7 +996,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
         rl.setToolCalls(toolCallsThisTurn); // Aurora strip telemetry
         lastGateway = ev.gateway || lastGateway;
         try {
-          recorder?.append({ type: 'tool', tool: ev.tool, args: { _preview: truncate(JSON.stringify(ev.args), 160) }, ...(retraceRecord(ev.tool, ev.args) ? { retrace: retraceRecord(ev.tool, ev.args) } : {}), observation: truncate(ev.observation, 1200), denied: ev.denied, ...(ev.why ? { why: ev.why } : {}) });
+          recorder?.append({ type: 'tool', tool: ev.tool, args: { _preview: truncate(JSON.stringify(ev.args), 160) }, ...(retraceRecord(ev.tool, ev.args) ? { retrace: retraceRecord(ev.tool, ev.args) } : {}), observation: truncate(ev.observation, ev.tool === 'web_search' ? 8000 : 1200), denied: ev.denied, ...(ev.why ? { why: ev.why } : {}) });
         } catch {
           /* transcript is best-effort */
         }
@@ -1875,9 +1893,9 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
       case 'add-dir': {
         const arg = String(args || '').trim();
         const listing = () => {
-          const rows = [['.', 'main', scope.root]];
-          for (const [a, r] of scope.extra) rows.push([`${a}/`, 'added', r.root]);
-          return `\n${c.bold('Workspace roots')} ${c.dim('(address files in extra roots as "<alias>/relative/path")')}\n${rows.map(([al, kind, p]) => `  ${c.bold(al.padEnd(12))} ${c.dim(kind.padEnd(5))} ${p}`).join('\n')}`;
+          const rows = [['.', 'main', scope.root, 'rw']];
+          for (const [a, r] of scope.extra) rows.push([`${a}/`, 'added', r.root, scope.rootMode(a)]);
+          return `\n${c.bold('Workspace roots')} ${c.dim('(address files in extra roots as "<alias>/relative/path")')}\n${rows.map(([al, kind, p, mode]) => `  ${c.bold(al.padEnd(12))} ${c.dim(kind.padEnd(5))} ${c.dim(String(mode).padEnd(3))} ${p}`).join('\n')}`;
         };
         if (!arg) {
           const { user, project } = listConfiguredDirs(root);
@@ -1901,7 +1919,10 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           break;
         }
         const parts = arg.split(/\s+/);
-        const abs = path.resolve(root, parts[0]);
+        const readOnly = parts.includes('--read-only') || parts.includes('ro');
+        const pathArg = parts.find((p) => p !== '--read-only' && p !== 'ro') || parts[0];
+        const aliasArg = parts.find((p) => p !== pathArg && p !== '--read-only' && p !== 'ro');
+        const abs = path.resolve(root, pathArg);
         let st = null;
         try { st = fs.statSync(abs); } catch { /* below */ }
         if (!st || !st.isDirectory()) {
@@ -1916,17 +1937,17 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           say(`\n  ${c.red(`root cap reached (${MAX_EXTRA_ROOTS})`)} — remove one first: /add-dir remove <alias>\n`);
           break;
         }
-        const alias = parts[1] ? String(parts[1]).toLowerCase() : pickAlias(aliasFor(abs), scope.extra.keys(), scope.root);
+        const alias = aliasArg ? String(aliasArg).toLowerCase() : pickAlias(aliasFor(abs), scope.extra.keys(), scope.root);
         try {
-          scope.addRoot(alias, abs);
+          scope.addRoot(alias, abs, { mode: readOnly ? 'ro' : 'rw' });
         } catch (e) {
           say(`\n  ${c.red('add failed')}: ${e.message}\n`);
           break;
         }
-        try { addProjectDir(root, abs); } catch { /* persistence is best effort */ }
+        try { addProjectDir(root, abs, { mode: readOnly ? 'ro' : 'rw' }); } catch { /* persistence is best effort */ }
         say(
-          `\n  ${c.green('✓ added')} ${c.bold(alias + '/')} → ${c.dim(abs)}` +
-            `\n  ${c.dim('Buddy can now fs_read/fs_write/fs_search "' + alias + '/…" (write still gated). Persisted in .buddy/settings.json → permissions.additionalDirectories. Remove: /add-dir remove ' + alias)}\n`
+          `\n  ${c.green('✓ added')} ${c.bold(alias + '/')} → ${c.dim(abs)} ${c.dim(readOnly ? '(read-only)' : '(read-write)')}` +
+            `\n  ${c.dim('Buddy can now fs_read/fs_search "' + alias + '/…"' + (readOnly ? '; writes are refused.' : '; writes are still gated.') + ' Persisted in .buddy/settings.json. Remove: /add-dir remove ' + alias)}\n`
         );
         break;
       }
@@ -2546,7 +2567,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           );
           s.stop();
           console.log(`\n${c.bold(c.cyan('●'))} ${c.bold('Review')}`);
-          console.log(renderMarkdown(out.text, { color: PALETTE }));
+          console.log(renderMarkdown(out.text, { color: PALETTE, width: process.stdout.columns || 80 }));
           console.log('');
           lastGateway = out.gateway || lastGateway;
         } catch (e) {

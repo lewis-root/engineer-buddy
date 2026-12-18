@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   sandboxPrefix, sandboxEnvOverrides, detectSandboxCapability, ensureSandboxHome,
+  detectBubblewrap, bwrapPrefix,
   makeSandboxContext, parseSandboxArgs, renderSandboxStatus, dockerProfile,
 } from '../src/tools/sandbox.js';
 import { LocalScope, buildLocalTools, runBash } from '../src/tools/local.js';
@@ -60,6 +61,31 @@ test('detectSandboxCapability: non-linux says Linux-only up front', () => {
   const cap = detectSandboxCapability({ platform: 'darwin' });
   assert.equal(cap.ok, false);
   assert.match(cap.detail, /Linux-only \(this is darwin\)/);
+});
+
+test('detectBubblewrap: a working probe is the filesystem-confining backend', () => {
+  const cap = detectBubblewrap({ run: () => ({ status: 0 }) });
+  assert.equal(cap.ok, true);
+  assert.equal(cap.kind, 'bwrap');
+  const no = detectBubblewrap({ run: () => ({ status: 127 }) });
+  assert.equal(no.ok, false);
+  assert.match(no.detail, /bwrap unusable/);
+});
+
+test('bwrapPrefix: host read-only, workspace + extra roots bound, network off', () => {
+  const p = bwrapPrefix({
+    root: '/work/main',
+    cwd: '/work/other/src',
+    home: '/work/main/.buddy/sandbox/home',
+    roots: [{ path: '/work/main', mode: 'rw' }, { path: '/work/other', mode: 'ro' }],
+  });
+  assert.match(p, /^bwrap /);
+  assert.match(p, /--unshare-net/);
+  assert.match(p, /--ro-bind \/ \//);
+  assert.match(p, /--bind '\/work\/main' '\/work\/main'/);
+  assert.match(p, /--ro-bind '\/work\/other' '\/work\/other'/);
+  assert.match(p, /--chdir '\/work\/other\/src'/);
+  assert.ok(p.endsWith(' --'));
 });
 
 test('parseSandboxArgs: empty=status, on/off/profile pass, junk gets usage', () => {
@@ -237,6 +263,6 @@ test('source asserts: makeScopeAndTools reads the persisted flag, threads the ct
   assert.match(repl, /setChatSetting\(root, 'sandbox', sandboxCtx\.enabled\)/, '/sandbox persists the flip');
   assert.match(repl, /dockerProfile\(\{ root \}\)/, '/sandbox profile prints the strong option');
   const local = fs.readFileSync(new URL('../src/tools/local.js', import.meta.url), 'utf8');
-  assert.match(local, /sandbox\.spawnOverrides\(\)/, 'every bash call consults the live ctx');
+  assert.match(local, /sandbox\.spawnOverrides\(/, 'every bash call consults the live ctx');
   assert.match(local, /SANDBOX IS ON/, 'the model is told the boundary changed');
 });
