@@ -305,7 +305,10 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
         // node --test with a name pattern that matches nothing still reports
         // the FILE as one passing test. A targeted run whose only ✔ lines are
         // file names did not execute a test — say so instead of green-lighting.
-        const passedLines = [...stdout.matchAll(/^✔ (.+?) \([\d.]+ms\)$/gm)].map((m) => m[1].trim());
+        const passedLines = [
+          ...[...stdout.matchAll(/^✔ (.+?) \([\d.]+ms\)$/gm)].map((m) => m[1].trim()),
+          ...[...stdout.matchAll(/^ok \d+ - (.+)$/gm)].map((m) => m[1].trim()),
+        ];
         const onlyFileLevel = passedLines.length > 0 && passedLines.every((n) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(n));
         const noneExecuted = (res.total !== null && res.passed === 0 && res.failed === 0 && res.skipped >= res.total) || onlyFileLevel;
         if (noneExecuted) {
