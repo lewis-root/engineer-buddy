@@ -130,4 +130,6 @@ test('cross-root: test and git tools accept an alias root', async () => {
   assert.match(status, /master|main|working tree clean/);
   const conflicts = await tools.git_write.run({ op: 'conflicts', root: 'other' });
   assert.doesNotMatch(conflicts, /^ERROR/);
+  const bad = await tools.git_write.run({ op: 'conflicts', root: 'missing-root' });
+  assert.match(bad, /^ERROR: /);
 });
