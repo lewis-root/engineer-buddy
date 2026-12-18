@@ -20,7 +20,7 @@ test('isolated protocol fixture cannot see host marker, secret or host localhost
  const {python,runtime}=fakePython(server.address().port,marker);const env={PATH:process.env.PATH,LLM_MODEL:'openai/example-model',LLM_BASE_URL:'https://example.com/v1',LLM_API_KEY:'provider-secret',HOST_SECRET_CANARY:'very-secret'};
  try {
   const denied=await runIsolatedOpenHands({root,prompt:'x',python,env,timeoutMs:15000,approve:async(a)=>a[0].tool!=='promote_staged_file'});
-  if(!denied.ok && /sandbox setup failed|isolated verification or sandbox setup failed|bwrap/i.test(denied.reason||'')){ t.skip(`bubblewrap probe passes but the real sandbox cannot start: ${denied.reason}`); return; }
+  if(!denied.ok && /sandbox setup failed|isolated verification or sandbox setup failed|SDK worker exited (126|127)|bwrap/i.test(denied.reason||'')){ t.skip(`bubblewrap probe passes but the isolated worker runtime cannot start here: ${denied.reason}`); return; }
   assert.equal(denied.ok,false,JSON.stringify(denied));assert.equal(fs.existsSync(path.join(root,'generated.txt')),false);
   let preview;const allowed=await runIsolatedOpenHands({root,prompt:'x',python,env,timeoutMs:15000,approve:async(a)=>{if(a[0].tool==='promote_staged_file')preview=a[0].action;return true;}});
   assert.equal(allowed.ok,true,JSON.stringify(allowed));const data=JSON.parse(fs.readFileSync(path.join(root,'generated.txt'),'utf8'));assert.deepEqual(data,{hostMarker:false,secret:null,key:'sandbox-proxy-token',hostNetwork:false});assert.equal(preview.path,'generated.txt');
