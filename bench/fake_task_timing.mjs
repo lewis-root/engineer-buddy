@@ -21,8 +21,8 @@ const runs = Number(process.argv[2] || 5);
 
 const targets = [
   ['original', process.execPath, [path.join(root, 'original', 'src', 'index.js')], ['--yolo']],
-  ['native (stage 1)', path.join(root, 'build', 'native', 'buddy'), [], []],
-  ['native (stage 2)', path.join(root, 'build', 's2', 'buddy'), [], []],
+  ['native (stage 1)', path.join(root, 'build', 'native', 'buddy-stage1'), [], []],
+  ['native (stage 4)', path.join(root, 'build', 'native', 'buddy'), [], []],
   ['mirror', path.join(root, 'build', 'buddy-rustc'), [], []],
 ].filter(([, command]) => fs.existsSync(command));
 

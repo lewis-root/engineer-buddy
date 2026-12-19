@@ -27,7 +27,7 @@ Rattle compiler**: `build/native/buddy` is an 831 kB binary produced by
 by stage 2, by the stage-1 bootstrap — with no `rustc` in the loop. It passes
 the CLI surface suite (16/16), the end-to-end agent loop against a scripted
 model (12/12, 14/14 with the signal tests), and a three-turn coding task in
-**4 ms against the original's 291 ms** with model latency removed.
+**4 ms against the original's 278 ms** with model latency removed.
 
 On an idle host the Rattle build is 2-5x faster than Node on parsing, policy,
 globbing and diffing, within 1.1-1.45x of `rustc -O` on the same sources, 179x
