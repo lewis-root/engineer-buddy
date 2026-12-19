@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.76.0
+
+- **Conversation rewind.** Before each turn Buddy captures the live history as an in-memory conversation point. `/rewind` now lists both file checkpoints and conversation points; `/rewind conv 1` returns to before the latest turn, while `/rewind 1` still restores files. The two are independent: conversation rewind does not touch files, and file rewind does not touch the conversation. Points are bounded to the last 20 turns and disappear when the process exits; saved transcripts are untouched.
+- **Tests.** 1,829 total · 1,820 pass · 0 fail · 9 environment skips. Coverage pins the restore API and the existing file-checkpoint path; a live check confirms `/rewind` and `/rewind conv` render without a turn.
+
 ## What changed in 0.75.0
 
 - **Custom compaction instructions.** `/compact <instructions>` now tells the summarizer what to keep for this one compaction (for example: "keep the API names and the failing test"). A standing `chat.compactInstructions` in `.buddy/settings.json` applies to auto-compaction too; the one-off form replaces it for that run.
@@ -194,7 +199,7 @@ Autonomy is bounded by construction:
 - **Approval gates** show a unified diff before a write and ask `[y]es / [n]o / [a]lways`; `--yolo` is an explicit opt-in, and `--safe` denies risky tools.
 - **Shell policy** refuses destructive commands before spawn and runs with a workspace-confined cwd.
 - **Permission rules** (`Bash(git *)`, `fs_write(docs/**)`, `WebFetch(domain:github.com)`) are evaluated deny → allow → default; a deny cannot be flipped by `/yolo`.
-- **Checkpoints** snapshot every file before an edit; `/rewind` restores one step at a time.
+- **Checkpoints** snapshot every file before an edit; `/rewind` restores one step at a time. Conversation points are captured before each turn; `/rewind conv 1` returns to before the latest turn.
 - **Hooks** are machine law: a `PreToolUse` hook can block a tool with exit 2, even when the model asks.
 - **Audit** appends every tool call and verdict to `.buddy/audit.jsonl`.
 - **Secrets stay out of prompts and logs**; external/MCP tools are risk-floored at High.

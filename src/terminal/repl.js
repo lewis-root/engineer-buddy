@@ -135,7 +135,7 @@ export const SLASH_DESCRIPTIONS = {
   tasks: 'Background turns (ctrl+b) + shells — /tasks view t1 · /tasks stop t1 · /tasks attach t1',
   plan: 'Toggle plan mode — read-only research until the plan is approved',
   plans: 'List approved plans saved under .buddy/plans/',
-  rewind: 'List checkpoints — /rewind 1 restores files to before the latest edit',
+  rewind: 'List checkpoints — /rewind 1 restores files; /rewind conv lists conversation points',
   copy: 'Copy an observation to the clipboard — /copy alone lists the register · /copy reply',
   'terminal-setup': 'Teach this terminal shift+enter = newline (prints the exact steps)',
   vim: 'Toggle vim modal editing on the input line (normal/insert, hjkl, dd/yy/p)',
@@ -832,6 +832,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
   let lastPrComments = null; // /pr-comments result — attached to the next task (v0.35.0)
   let pendingChannelEvents = []; // accepted webhook deliveries (v0.51.0) — attached to the next task; bounded
   const branches = new Map(); // /branch save <name> → in-memory conversation snapshots (v0.21.0)
+  const rewindPoints = []; // automatic pre-turn conversation snapshots for /rewind conv (v0.76.0)
   // UX/narration config (v0.22.0): theme now, verbosity live, statusline template.
   // verboseRef (v0.30.0): ctrl+o transcript toggle — the box notifies on every
   // toggle and the renderer + strip read the ref on every paint.
@@ -1315,7 +1316,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
               ['/plugin', 'one-folder plugins — /plugin browse · add <owner>/<repo> · enable/disable'],
               ['/plan', 'toggle plan mode — read-only research, plan approved at the gate'],
               ['/plans', 'list approved plans in .buddy/plans/'],
-              ['/rewind [n]', 'list checkpoints · /rewind 1 restores files to before the latest edit'],
+              ['/rewind [n]', 'list checkpoints · /rewind 1 restores files · /rewind conv [n] restores a conversation point'],
               ['double-esc', 'open the rewind menu — ↑↓ pick a checkpoint, enter restores (files only)'],
               ['/diff', 'show uncommitted changes (git status + stat + diff)'],
               ['/ci [branch]', 'latest CI run per branch (GitHub/GitLab, your token) — /ci main for one branch'],
@@ -2083,24 +2084,82 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
       }
       case 'rewind': {
         const list = listCheckpoints(root, 10);
-        if (!list.length) {
-          say(`\n  no checkpoints yet — every fs_write / fs_replace / fs_append snapshots its target file to ${c.bold('.buddy/checkpoints/')} first\n`);
-          break;
-        }
+        const conv = rewindPoints.slice().reverse();
         const rarg = String(args || '').trim();
         if (!rarg) {
-          const rows = list.map((ck, i) => [
-            i === 0 ? c.bold('1') : String(i + 1),
-            (ck.time || '').slice(0, 19).replace('T', ' '),
-            ck.tool,
-            ck.files.map((f) => f.path).join(', ').slice(0, 60),
-          ]);
-          say(`\n${renderTable(rows, { headers: ['#', 'when', 'tool', 'files'] })}\n${c.dim('  restore: /rewind <#>  ("/rewind 1" = latest, each restore is one undo) — files only, the conversation stays')}\n`);
+          if (!list.length && !conv.length) {
+            say(
+              `\n  no checkpoints yet — every fs_write / fs_replace / fs_append snapshots its target file to ${c.bold('.buddy/checkpoints/')} first\n` +
+                `  ${c.dim('conversation points are captured before each turn')}\n`
+            );
+            break;
+          }
+          const out = [];
+          if (list.length) {
+            const rows = list.map((ck, i) => [
+              i === 0 ? c.bold('1') : String(i + 1),
+              (ck.time || '').slice(0, 19).replace('T', ' '),
+              ck.tool,
+              ck.files.map((f) => f.path).join(', ').slice(0, 60),
+            ]);
+            out.push(renderTable(rows, { headers: ['#', 'when', 'tool', 'files'] }));
+            out.push(c.dim('  restore files: /rewind <#>  ("/rewind 1" = latest, each restore is one undo)'));
+          }
+          if (conv.length) {
+            const rows = conv.map((p, i) => [
+              i === 0 ? c.bold('1') : String(i + 1),
+              new Date(p.at).toISOString().slice(0, 19).replace('T', ' '),
+              truncate(p.task, 50),
+              String(p.messages.length),
+            ]);
+            out.push('');
+            out.push(c.bold('Conversation points (in-memory, this session)'));
+            out.push(renderTable(rows, { headers: ['#', 'when', 'before task', 'msgs'] }));
+            out.push(c.dim('  restore conversation: /rewind conv <#>  ("/rewind conv 1" = before the latest turn)'));
+          }
+          say(`\n${out.join('\n')}\n`);
+          break;
+        }
+        if (/^conv\b/i.test(rarg)) {
+          const arg = rarg.replace(/^conv\s*/i, '').trim();
+          if (!conv.length) {
+            say('\n  no conversation points yet — one is captured before each turn\n');
+            break;
+          }
+          if (!arg) {
+            const rows = conv.map((p, i) => [
+              i === 0 ? c.bold('1') : String(i + 1),
+              new Date(p.at).toISOString().slice(0, 19).replace('T', ' '),
+              truncate(p.task, 50),
+              String(p.messages.length),
+            ]);
+            say(`\n${renderTable(rows, { headers: ['#', 'when', 'before task', 'msgs'] })}\n${c.dim('  restore: /rewind conv <#>')}\n`);
+            break;
+          }
+          const n = parseInt(arg, 10);
+          if (!Number.isInteger(n) || n < 1 || n > conv.length) {
+            say(`  usage: /rewind conv <1-${conv.length}>\n`);
+            break;
+          }
+          const point = conv[n - 1];
+          try {
+            const count = chat.restoreMessages(point.messages);
+            say(
+              `\n  ↩ conversation rewound to before ${c.bold(truncate(point.task, 60))}\n` +
+                `    ${count} messages · ${c.dim('files are unchanged — /rewind <#> restores those separately')}\n`
+            );
+          } catch (e) {
+            say(`\n  ${c.red('conversation rewind failed')}: ${truncate(e.message, 200)}\n`);
+          }
           break;
         }
         const n = parseInt(rarg, 10);
+        if (!list.length) {
+          say('\n  no file checkpoints yet — every fs_write / fs_replace / fs_append snapshots its target file first\n');
+          break;
+        }
         if (!Number.isInteger(n) || n < 1 || n > list.length) {
-          say(`  usage: /rewind — lists checkpoints · /rewind <1-${list.length}> — restores that one\n`);
+          say(`  usage: /rewind — lists checkpoints · /rewind <1-${list.length}> — restores that one · /rewind conv <#> — restores a conversation point\n`);
           break;
         }
         const ck = list[n - 1];
@@ -2109,7 +2168,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
         if (res.restored.length) parts.push(`${c.green('restored')} ${res.restored.join(', ')}`);
         if (res.removed.length) parts.push(`${c.yellow('removed')} ${res.removed.join(', ')}`);
         if (res.lost.length) parts.push(`${c.red('lost')} ${res.lost.join(', ')}`);
-        say(`\n  ↩ rewound to the state before ${c.bold(ck.tool)} (${(ck.time || '').slice(0, 19).replace('T', ' ')})\n    ${parts.join(' · ') || 'nothing to do'}\n${c.dim('  files only — the conversation was not rewound')}\n`);
+        say(`\n  ↩ rewound to the state before ${c.bold(ck.tool)} (${(ck.time || '').slice(0, 19).replace('T', ' ')})\n    ${parts.join(' · ') || 'nothing to do'}\n${c.dim('  files only — /rewind conv restores the conversation')}\n`);
         break;
       }
       case 'diff': {
@@ -3140,6 +3199,17 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
       rl.prompt();
       return;
     }
+    // Conversation rewind point: capture the history BEFORE this turn so
+    // /rewind conv can return to it. In-memory and bounded; file checkpoints
+    // stay in .buddy/checkpoints and are unaffected.
+    try {
+      rewindPoints.push({
+        at: Date.now(),
+        task: truncate(inputText.replace(/\s+/g, ' '), 80),
+        messages: JSON.parse(JSON.stringify(chat.messages)),
+      });
+      while (rewindPoints.length > 20) rewindPoints.shift();
+    } catch { /* a snapshot failure must never block the turn */ }
     busy = true;
     lastPrompt = inputText; // /retry (v0.66.0): the RAW prompt, re-runnable even if the turn dies
     let current = { text: effective };

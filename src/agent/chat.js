@@ -418,6 +418,19 @@ export function createChat({
     return out;
   }
 
+  /**
+   * Swap the live conversation for a saved snapshot (/rewind conv).
+   * Resets the compaction cursor so the restored history is measured fresh;
+   * the next turn re-establishes the task anchor.
+   */
+  function restoreMessages(next) {
+    if (!Array.isArray(next)) throw new TypeError('restoreMessages expects an array');
+    messages = next.map((m) => ({ ...m }));
+    lastCompactLen = messages.length;
+    currentTask = '';
+    return messages.length;
+  }
+
   /** Force a compaction pass now (slash /compact). */
   async function compactNow(instructions = null) {
     const before = compactCount;
@@ -1002,6 +1015,7 @@ export function createChat({
   return {
     turn,
     compactNow,
+    restoreMessages,
     get messages() { return messages; },
     get compactCount() { return compactCount; },
     get alwaysApproved() { return [...alwaysApproved]; },

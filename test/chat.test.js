@@ -238,3 +238,14 @@ test('chat: compaction carries custom instructions, one-off overrides standing',
   await chat2.compactNow();
   assert.match(standing[0], /Keep API names and the failing test\./);
 });
+
+test('chat: restoreMessages swaps the live history for a saved snapshot', async () => {
+  const { tools, harness } = makeBuddy(tmpRoot());
+  const chat = createChat({ router: fakeRouter([]), tools, harness });
+  chat.messages.push({ role: 'user', content: 'before' });
+  const snapshot = JSON.parse(JSON.stringify(chat.messages));
+  chat.messages.push({ role: 'assistant', content: 'after' });
+  assert.equal(chat.restoreMessages(snapshot), 1);
+  assert.deepEqual(chat.messages, [{ role: 'user', content: 'before' }]);
+  assert.throws(() => chat.restoreMessages(null), /expects an array/);
+});
