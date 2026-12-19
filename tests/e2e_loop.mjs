@@ -131,6 +131,48 @@ for (const [label, command, args] of [
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ── 2b. The REPL asks before a risky tool and honours the answer ────────────
+if (process.argv.includes('--approval')) {
+  const dir = workspace('ask');
+  fs.writeFileSync(
+    path.join(dir, 'buddy.config.json'),
+    JSON.stringify(
+      {
+        gateways: { blockrun: { enabled: true, baseUrl: model.url, models: ['fake-model'] }, kilo: { enabled: false }, llm7: { enabled: false }, pollinations: { enabled: false }, duckai: { enabled: false }, ollama: { enabled: false } },
+        providers: { blockrun: { enabled: true, baseUrl: model.url, models: ['fake-model'] } },
+        agent: { maxSteps: 6, maxTokens: 400 },
+        permissions: { defaultMode: 'ask', allow: [], deny: [] },
+      },
+      null,
+      2,
+    ),
+  );
+  const child = spawn(RATTLE, [], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => {
+    out += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    out += chunk;
+  });
+  child.stdin.write(`${TASK}\ny\n/exit\n`);
+  await new Promise((resolve) => {
+    const guard = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve();
+    }, 30000);
+    child.on('close', () => {
+      clearTimeout(guard);
+      resolve();
+    });
+  });
+  const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
+  ok('rattle: the REPL asks before fs_edit', /fs_edit wants to run/.test(plain), plain.slice(-400));
+  ok('rattle: "y" lets the edit through', FIXED.test(fs.readFileSync(path.join(dir, 'app.js'), 'utf8')));
+  ok('rattle: the read did not ask', !/fs_read wants to run/.test(plain));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 // ── 3. Ctrl+C stops the port at a step boundary ─────────────────────────────
 // The handler only sets a flag; the loop checks it between steps. The model is
 // slow enough that the interrupt lands mid-call, which is the realistic case.

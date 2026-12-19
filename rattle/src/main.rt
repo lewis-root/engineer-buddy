@@ -10,6 +10,7 @@
 #![dialect(Rust)]
 
 mod agent;
+mod approval;
 mod bench;
 mod brain;
 mod config;
@@ -177,6 +178,8 @@ fn agent_config(config: &Config) -> AgentConfig {
 }
 
 fn interactive(config: &Config, root: &str) {
+    // A terminal session can answer "ask"; a headless one cannot, and says so.
+    crate::approval::set(repl::prompt_approver);
     let router = Router::from_config(config);
     let dispatcher = dispatcher(root, config);
     let mut session = Session::new(config.clone(), router, dispatcher, agent_config(config));

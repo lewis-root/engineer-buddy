@@ -172,6 +172,26 @@ pub struct Session<'a> {
     pub context: String,
 }
 
+/// Ask on the terminal before a tool the policy flagged `ask` runs.
+///
+/// Default is no: a stray Enter must never write a file. EOF also reads as no,
+/// which keeps a piped session as strict as a headless one.
+pub fn prompt_approver(tool: &str, args: &str) -> bool {
+    use std::io::{BufRead, Write};
+    let mut shown = args.to_string();
+    if shown.chars().count() > 400 {
+        shown = format!("{}…", shown.chars().take(400).collect::<String>());
+    }
+    print!("\n  ⚠ {} wants to run with {}\n  approve? [y/N] ", tool, shown);
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().lock().read_line(&mut line) {
+        Ok(0) => false,
+        Ok(_) => matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
+        Err(_) => false,
+    }
+}
+
 impl<'a> Session<'a> {
     pub fn new(config: Config, router: Router, dispatcher: Dispatcher<'a>, agent_config: AgentConfig) -> Session<'a> {
         let harness = crate::harness::load(&dispatcher.root);

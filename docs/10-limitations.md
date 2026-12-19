@@ -68,9 +68,11 @@ These are inside modules that exist, and are the first things to fix:
    `tests/e2e_loop.mjs --signals`. Two caveats: the interrupt lands *after* the
    in-flight model call returns (the HTTP read is not interruptible), and the
    signal handler is an FFI import like `spawn`, so it is outside the proofs.
-2. **`ask` is treated as `deny` in a headless run.** The Node CLI prompts. The
-   port reports `needs approval` as an observation. In the REPL the verdict is
-   shown but not prompted for.
+2. **`ask` — ported, both ways.** A headless run treats `ask` as `deny` and says
+   so, which matches the original's unattended default. The REPL installs an
+   approver (`approval.rt` + `repl::prompt_approver`) and prompts `[y/N]`,
+   defaulting to no on Enter or EOF. As in the original, only risky tools are
+   gated — reads and plan calls never prompt.
 3. **Tool menu compaction.** The original compacts non-core tools to one
    sentence when the menu exceeds a budget. The port always prints the full
    menu; with 13 tools that is fine, with 78 it would not be.
@@ -79,8 +81,10 @@ These are inside modules that exist, and are the first things to fix:
 5. **Session persistence.** Nothing is written to disk. `/clear` clears memory
    only. `-c`, `-r`, `--replay` have no store to read.
 6. **`#note`** is in-session only; the original writes `MEMORY.md`.
-7. **Approval diff preview.** The policy engine produces a verdict; the REPL
-   does not render the pending diff before asking.
+7. **Approval diff preview.** The prompt shows the call's arguments (truncated
+   to 400 characters), not a rendered diff. The original shows the diff for
+   `fs_edit`/`fs_replace`; `diff.rt` has the machinery, the prompt does not use
+   it yet. There is also no "always" answer: every risky call asks again.
 
 ## 4a. What was added after the first report
 

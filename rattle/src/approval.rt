@@ -1,0 +1,72 @@
+// approval.rt — the one hook that lets an interactive run answer "ask".
+//
+// The policy engine returns one of three verdicts. `allow` and `deny` need no
+// help; `ask` needs a human. Headless runs have nobody to ask, so they treat it
+// as `deny`. A terminal session installs an approver here once, and the tool
+// dispatcher consults it without knowing whether a human is on the other end.
+//
+// A function pointer in a static, rather than a field on the dispatcher, keeps
+// the tool layer free of lifetime plumbing: every dispatcher is built the same
+// way, and whether approvals are possible is a property of the process.
+
+#![dialect(Rust)]
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static APPROVER: AtomicUsize = AtomicUsize::new(0);
+
+/// Install the approver. `tool` and `args` are the call about to run.
+pub fn set(approver: fn(&str, &str) -> bool) {
+    APPROVER.store(approver as usize, Ordering::SeqCst);
+}
+
+pub fn installed() -> bool {
+    APPROVER.load(Ordering::SeqCst) != 0
+}
+
+/// Ask the installed approver, or refuse when there is none.
+pub fn ask(tool: &str, args: &str) -> bool {
+    let raw = APPROVER.load(Ordering::SeqCst);
+    if raw == 0 {
+        return false;
+    }
+    // The pointer was stored from a `fn(&str, &str) -> bool`, and statics keep
+    // it alive for the whole process, so the cast is sound.
+    let approver: fn(&str, &str) -> bool = unsafe { std::mem::transmute(raw) };
+    approver(tool, args)
+}
+
+pub fn clear() {
+    APPROVER.store(0, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn yes(_tool: &str, _args: &str) -> bool {
+        true
+    }
+
+    fn no(_tool: &str, _args: &str) -> bool {
+        false
+    }
+
+    #[test]
+    fn without_an_approver_every_question_is_a_no() {
+        clear();
+        assert!(!installed());
+        assert!(!ask("fs_write", "{}"));
+    }
+
+    #[test]
+    fn the_installed_approver_answers() {
+        set(yes);
+        assert!(installed());
+        assert!(ask("fs_write", "{}"));
+        set(no);
+        assert!(!ask("fs_write", "{}"));
+        clear();
+        assert!(!ask("fs_write", "{}"));
+    }
+}

@@ -158,13 +158,18 @@ impl<'a> Dispatcher<'a> {
             Verdict::Deny => {
                 return Observation::error(format!("denied by policy: {}", tool));
             }
+            Verdict::Ask if spec.category == Category::Read || spec.category == Category::Plan => {}
             Verdict::Ask => {
-                // A non-interactive run has nobody to ask; treat ask as deny
-                // and say so, rather than silently allowing the call.
-                return Observation::error(format!(
-                    "needs approval: {} (no interactive approver in this run)",
-                    tool
-                ));
+                // Only risky calls are gated, as in the original: a read is
+                // never worth a prompt. A non-interactive run has nobody to
+                // ask; treat ask as deny and say so, rather than silently
+                // allowing the call.
+                if !crate::approval::ask(tool, &args.to_string()) {
+                    return Observation::error(format!(
+                        "needs approval: {} (denied — no approver, or the approver said no)",
+                        tool
+                    ));
+                }
             }
             Verdict::Allow => {}
         }
@@ -837,6 +842,70 @@ mod tests {
         let missing = dispatcher.dispatch("skill", &Json::Obj(vec![("name".to_string(), Json::Str("nope".to_string()))]));
         assert!(!missing.ok);
         assert!(missing.text.contains("commit-message"), "{}", missing.text);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_read_never_asks() {
+        let root = format!("{}/buddy-askread-{}", std::env::temp_dir().display(), std::process::id());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(std::path::Path::new(&root).join("a.txt"), "hello").unwrap();
+        let dispatcher = Dispatcher {
+            root: root.clone(),
+            policy: Policy::from_rules(&[], &[], DefaultMode::Ask),
+            shell: &echo_shell,
+            max_output_chars: 1000,
+            max_search_hits: 20,
+            max_list_entries: 50,
+        };
+        crate::approval::clear();
+        let args = Json::Obj(vec![("path".to_string(), Json::Str("a.txt".to_string()))]);
+        let read = dispatcher.dispatch("fs_read", &args);
+        assert!(read.ok, "{}", read.text);
+        assert_eq!(read.text, "hello");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_ask_verdict_follows_the_installed_approver() {
+        let root = format!("{}/buddy-approval-{}", std::env::temp_dir().display(), std::process::id());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dispatcher = Dispatcher {
+            root: root.clone(),
+            policy: Policy::from_rules(&[], &[], DefaultMode::Ask),
+            shell: &echo_shell,
+            max_output_chars: 1000,
+            max_search_hits: 20,
+            max_list_entries: 50,
+        };
+        let args = Json::Obj(vec![
+            ("path".to_string(), Json::Str("a.txt".to_string())),
+            ("content".to_string(), Json::Str("hello".to_string())),
+        ]);
+
+        fn refuse(_tool: &str, _args: &str) -> bool {
+            false
+        }
+        fn approve(_tool: &str, _args: &str) -> bool {
+            true
+        }
+
+        crate::approval::clear();
+        let denied = dispatcher.dispatch("fs_write", &args);
+        assert!(!denied.ok);
+        assert!(denied.text.contains("needs approval"), "{}", denied.text);
+        assert!(!std::path::Path::new(&root).join("a.txt").exists());
+
+        crate::approval::set(refuse);
+        assert!(!dispatcher.dispatch("fs_write", &args).ok);
+
+        crate::approval::set(approve);
+        let allowed = dispatcher.dispatch("fs_write", &args);
+        assert!(allowed.ok, "{}", allowed.text);
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(&root).join("a.txt")).unwrap(), "hello");
+        crate::approval::clear();
         let _ = std::fs::remove_dir_all(&root);
     }
 }
