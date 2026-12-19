@@ -1,72 +1,45 @@
 # Benchmark report
 
-Generated 2026-12-19T06:03:32.001Z on linux/x64, 4 vCPU, 15990 MiB RAM.
+Three targets, measured separately and never conflated:
 
-Iterations per benchmark: 2000. Node: v24.22.3. Each timed metric is the best of 3 runs. Load average at measurement: 1.88 2.02 2.32.
-
-Both columns ran under the same load, in the same minute, on the same
-machine, so the ratio is meaningful even where the absolute numbers are
-not: a busy host inflates both sides, and process-spawning benchmarks
-(`shell spawn`, `startup`) suffer most.
-
-| measurement | original (Node) ms | rattle ms | ratio (rattle/node) |
+| Target | Binary | Compiled by | What a number about it means |
 |---|---|---|---|
-| protocol parse | 51.054 | 8.699 | 0.17 |
-| policy decide | 13.926 | 1.621 | 0.12 |
-| glob match | 1.799 | 0.582 | 0.32 |
-| diff parse+apply | 6.577 | 0.802 | 0.12 |
-| edit tool (read+write) | 3353.724 | 688.488 | 0.21 |
-| file write+read | 17.453 | 15.592 | 0.89 |
-| shell spawn | 7.059 | 7.226 | 1.02 |
-| startup (median) | 158.895 | 1.004 | 0.01 |
-| peak RSS (bench run) | 76368 kB | 2616 | — |
+| **A — original** | `original/src/index.js` | Node 24 | the shipped implementation |
+| **B — mirror** | `build/buddy-rustc` | `rustc -O` | the port's *design*, on Rust's codegen, linker and std |
+| **C — native** | `build/native/buddy` | the Rattle compiler | the port as Rattle actually builds it |
 
-Ratio below 1 means the Rattle implementation is faster.
+B exists because it isolates the port's own work from the compiler's. It is an
+intermediate reference, not a Rattle result: when a mirror number and a native
+number disagree, the difference is the compiler, and nothing else. Only C may
+be described as Rattle performance.
 
-## How each number is produced
+`bench/compare.mjs` measures whichever of B and C exist and labels each column
+with its provenance. Its output is `docs/08a-microbench.md`, regenerated on
+every run. This page keeps the analysis and the live-model results.
 
-Both sides run the same workloads, in-process, with no shell in between:
+## Microbenchmarks (generated)
 
-| measurement | original | rattle |
-|---|---|---|
-| protocol parse | `extractJson` over a 6-item corpus x iterations | `protocol::extract_json` over the same corpus |
-| policy decide | `evaluatePermission` twice per iteration | `Policy::decide` twice per iteration |
-| glob match | `globMatch("docs/**", "docs/a/b.md")` | `policy::glob_match` on the same pair |
-| diff parse+apply | `parseUnifiedDiff` + `renderDiffDigest` on a fixed 10-line patch | `parse_hunks` + `apply_hunks` on the same patch |
-| edit tool | `LocalScope.replace` on an 80-line file, alternating find/replace | `fs_replace` through the dispatcher, same file and alternation |
-| file write+read | 300 files of 256 bytes | the same 300 files |
-| shell spawn | 3 x `git status` in a throwaway `git init` repo | the same |
-| startup | 7 x `node src/index.js --version`, median | 7 x `buddy --version`, median |
-| peak RSS | `VmHWM` of `bench_original.mjs 200` | `VmHWM` of `buddy bench 200` |
+See [08a-microbench.md](08a-microbench.md) for the current table. The last
+generated run, at 200 iterations with the mirror as the only port binary
+present:
 
-The protocol corpus ends with a prose reply that must fail cleanly; a
-clean failure counts as a pass on both sides, so `protocol_ok` means the
-same thing in both columns.
+| measurement | original (Node) ms | mirror ms | ratio (mirror/node) |
+|---|---|---|---|
+| protocol parse | 9.365 | 1.417 | 0.15 |
+| policy decide | 2.850 | 0.294 | 0.10 |
+| glob match | 0.383 | 0.095 | 0.25 |
+| diff parse+apply | 2.121 | 0.164 | 0.08 |
+| edit tool (read+write) | 425.193 | 71.746 | 0.17 |
+| file write+read | 11.124 | 12.693 | 1.14 |
+| shell spawn | 8.651 | 8.415 | 0.97 |
+| startup (median) | 196.844 | 1.509 | 0.01 |
+| peak RSS (bench run) | 76,228 kB | 2,692 kB | — |
 
-## Provenance of the rattle column
+These are mirror numbers. They say the port's algorithms and its process model
+are cheaper than the original's — a 1.5 ms startup against 197 ms is the
+compiled-versus-interpreted gap, not a Rattle achievement. No native column
+exists yet; see `docs/11-native-build.md` for where the compiler build stands.
 
-Binary measured: `/tmp/buddy-rustc-check/target/release/buddy-mirror`
-(microbenchmarks) and the same binary for the live tasks, copied to
-`build/buddy-rustc`.
-
-**This report did not use the Rattle compiler.** The binary is the
-host-Rust mirror of the same sources (`scripts/rustc-check.sh`, `cargo
-build --release`): identical application logic, compiled by `rustc -O`
-against the host standard library. It measures the design — the
-allocation strategy, the parsers, the tool layer — and says nothing
-about the quality of Rattle's code generation. Re-run with
-`build/buddy` once the toolchain bootstrap finishes to replace this
-column with the real thing.
-
-## What the numbers do not say
-
-- Compilation speed is not in this table. The Rattle bootstrap takes tens
-  of minutes; `node` needs none. Nothing here supports a claim that
-  Rattle compiles faster than anything.
-- `edit tool` is dominated by file I/O on both sides; the difference is the
-  freshness hashing the original does on every edit, not string work.
-- These are microbenchmarks of the tool layer. They do not measure a
-  coding task end to end, which is dominated by model latency.
 ## End-to-end coding tasks (live model)
 
 The microbenchmarks above isolate the tool layer. This section measures what a
@@ -124,58 +97,3 @@ Reading the numbers honestly:
 Reproduce: `node bench/live_tasks.mjs` (needs network, `tests/model_proxy.mjs`,
 and `BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc`). Results land in
 `bench/live-results.json`.
-
-## Raw reports
-
-```json
-{
-  "node": {
-    "implementation": "node",
-    "node": "v24.22.3",
-    "iterations": 2000,
-    "protocol_ms": 51.054,
-    "protocol_ok": 12000,
-    "protocol_failed": 0,
-    "policy_ms": 13.926,
-    "policy_allowed": 2000,
-    "diff_ms": 6.577,
-    "edit_ms": 3353.724,
-    "glob_ms": 1.799,
-    "glob_hits": 2000,
-    "fs_ms": 17.453,
-    "fs_files": 300,
-    "fs_bytes": 76800,
-    "shell_ms": 7.059,
-    "shell_runs": 3,
-    "startup_ms_median": 158.895,
-    "startup_ms_min": 153.364,
-    "startup_ms_max": 173.166,
-    "peak_rss_kb": 76368
-  },
-  "rattle": {
-    "implementation": "rattle",
-    "iterations": 2000,
-    "protocol_ms": 8.699,
-    "protocol_ok": 12000,
-    "protocol_failed": 0,
-    "policy_ms": 1.621,
-    "policy_allowed": 2000,
-    "diff_ms": 0.802,
-    "glob_ms": 0.582,
-    "glob_hits": 2000,
-    "edit_ms": 688.488,
-    "fs_ms": 15.592,
-    "fs_files": 300,
-    "fs_bytes": 76800,
-    "shell_ms": 7.226,
-    "shell_runs": 3,
-    "plan_ms": 0.431,
-    "tokens_ms": 0,
-    "tokens_total": 186000,
-    "startup_ms_median": 1.004,
-    "startup_ms_min": 0.972,
-    "startup_ms_max": 1.272,
-    "peak_rss_kb": 2616
-  }
-}
-```
