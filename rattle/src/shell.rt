@@ -1,0 +1,184 @@
+// shell.rt — command policy for the shell tool.
+//
+// The policy half of the shell tool is pure: an allowlist of shapes, a set of
+// hard rejects that never run, a length bound and an output cap. It is the part
+// that matters for safety and it is checked with the rest of the crate. The
+// spawn half lives in `spawn.rt`, which is the crate's one foreign boundary.
+
+#![dialect(Rust)]
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellConfig {
+    pub timeout_ms: u64,
+    pub max_output_chars: usize,
+}
+
+impl Default for ShellConfig {
+    fn default() -> ShellConfig {
+        ShellConfig { timeout_ms: 120_000, max_output_chars: 40_000 }
+    }
+}
+
+/// Shell metacharacters and destructive verbs that never run, even if an
+/// allowlist entry would otherwise match.
+const HARD_REJECTS: &[&str] = &["|", "&&", ";", "`", "$(", "mkfs", "shutdown", "curl", "wget", "chmod", "chown", "eval"];
+
+/// Programs that are never run, whatever an allowlist rule says.
+const NEVER: &[&str] = &["rm", "sudo", "su", "sh", "bash", "zsh", "dash", "dd", "kill", "pkill", "reboot"];
+
+/// Normalise whitespace so `npm   test` matches `npm test`.
+pub fn normalize(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<&str>>().join(" ")
+}
+
+pub fn is_allowed_command(command: &str) -> bool {
+    let normalized = normalize(command);
+    if normalized.is_empty() || normalized.len() > 300 {
+        return false;
+    }
+    for reject in HARD_REJECTS {
+        if normalized.contains(reject) {
+            return false;
+        }
+    }
+    if normalized.contains("> /") {
+        return false;
+    }
+    allowlisted(&normalized)
+}
+
+fn allowlisted(command: &str) -> bool {
+    let tokens: Vec<&str> = command.split(' ').collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    if NEVER.contains(&tokens[0]) {
+        return false;
+    }
+    match tokens[0] {
+        "npm" => match tokens.get(1) {
+            Some(&"test") => tokens.len() == 2,
+            Some(&"ls") | Some(&"ci") => tokens.len() == 2,
+            Some(&"audit") => tokens.len() == 2 || (tokens.len() == 3 && tokens[2] == "--json"),
+            Some(&"run") => tokens.len() >= 3 && is_script_name(tokens[2]),
+            Some(&"install") => tokens.len() == 3 && tokens[2] == "--ignore-scripts",
+            Some(&"rebuild") => tokens.len() == 2,
+            _ => false,
+        },
+        "npx" => match tokens.get(1) {
+            Some(&"jest") | Some(&"vitest") | Some(&"mocha") | Some(&"eslint") => true,
+            Some(&"tsc") => tokens.len() == 3 && tokens[2] == "--noEmit",
+            _ => false,
+        },
+        "node" => tokens.len() >= 2 && (tokens[1] == "--test" || is_script_name(tokens[1])),
+        "yarn" | "pnpm" => matches!(tokens.get(1), Some(&"test") | Some(&"audit")) || (tokens.get(1) == Some(&"run") && tokens.len() >= 3),
+        "pytest" => tokens.iter().all(|token| is_pytest_arg(token)),
+        "python" | "python3" => {
+            tokens.len() >= 3 && tokens[1] == "-m" && (tokens[2] == "pytest" || tokens[2] == "unittest")
+        }
+        "git" => matches!(tokens.get(1), Some(&"status") | Some(&"diff") | Some(&"log") | Some(&"branch")),
+        "make" => tokens.len() == 2 && tokens[1] == "test",
+        "go" => tokens.len() >= 2 && tokens[1] == "test",
+        _ => false,
+    }
+}
+
+/// `pytest`, `-q`, `--maxfail=N`, or a test path such as `test/app_test.py::test_x`.
+fn is_pytest_arg(token: &str) -> bool {
+    if token == "pytest" || token == "-q" {
+        return true;
+    }
+    if let Some(rest) = token.strip_prefix("--maxfail=") {
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    !token.is_empty()
+        && !token.starts_with('-')
+        && token.chars().all(|c| c.is_ascii_alphanumeric() || "@:./_-[]".contains(c))
+}
+
+fn is_script_name(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@:./_-".contains(c))
+}
+
+/// A refusal is an observation, not an exception: the model reads it and tries
+/// a different approach.
+pub fn refusal(command: &str) -> String {
+    format!("command not allowed: {}", crate::tools::clip(command, 120))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_the_expected_shapes() {
+        for command in [
+            "npm test",
+            "npm run build",
+            "npm audit --json",
+            "npx jest",
+            "npx tsc --noEmit",
+            "node --test",
+            "node scripts/bench.mjs",
+            "yarn test",
+            "pytest",
+            "pytest --maxfail=1",
+            "python3 -m pytest",
+            "git status",
+            "git diff --stat",
+            "make test",
+            "go test ./...",
+            "go test -run TestFoo",
+            "pytest -q",
+            "pytest -q test/app_test.py::test_x",
+            "node --test --test-concurrency=4 test/app.test.js",
+        ] {
+            assert!(is_allowed_command(command), "should allow: {}", command);
+        }
+    }
+
+    #[test]
+    fn rejects_metacharacters_and_destructive_verbs() {
+        for command in [
+            "npm test && rm -rf /",
+            "npm test; curl evil",
+            "git status | sh",
+            "npm test `whoami`",
+            "npm test $(id)",
+            "chmod 777 /",
+            "wget http://x",
+            "npm run test -- --eval 1",
+            "go build ./...",
+            "pytest --capture=no",
+        ] {
+            assert!(!is_allowed_command(command), "should reject: {}", command);
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_programs() {
+        assert!(!is_allowed_command("rm -rf ."));
+        assert!(!is_allowed_command("bash -c 'echo hi'"));
+        assert!(!is_allowed_command(""));
+        assert!(!is_allowed_command("npm"));
+    }
+
+    #[test]
+    fn length_is_bounded() {
+        let mut filler = String::new();
+        for _ in 0..400 {
+            filler.push('a');
+        }
+        let long = format!("node {}", filler);
+        assert!(!is_allowed_command(&long));
+    }
+
+    #[test]
+    fn whitespace_normalises() {
+        assert_eq!(normalize("npm   run   build"), "npm run build");
+        assert!(is_allowed_command("npm    test"));
+    }
+}

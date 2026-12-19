@@ -1,0 +1,251 @@
+# SECURITY: write-capable agent jobs are disabled pending isolated execution and review.
+# Engineer Buddy self-CI — full dogfooding on its own repo.
+# The buddy tests itself, probes its own brain, reviews its own PRs, and
+# executes @engineer-buddy commands on its own issues — using the code
+# already checked out (no cross-repo clone needed).
+name: "Engineer Buddy CI"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [opened]
+  schedule:
+    - cron: "0 6 * * 1" # weekly self-audit, Mondays 06:00 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buddy-ci-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false # one OS failing must not hide the other's result
+      matrix:
+        os: [ubuntu-latest, windows-latest] # v0.57.0: windows hardening (readline + ANSI differences)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: npm run test:ci
+  # The test job executes PR code with read-only credentials. Publishing the
+  # CI beacon happens in a separate job only for trusted main-branch pushes.
+  ci-beacon:
+    needs: test
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish aggregate test result
+        env:
+          STATUS: ${{ needs.test.result }}
+        run: |
+          set -e
+          git config user.name "buddy-ci"
+          git config user.email "actions@users.noreply.github.com"
+          git fetch --depth=1 origin ci-log || true
+          if git rev-parse -q --verify FETCH_HEAD >/dev/null 2>&1; then
+            git checkout -B ci-log FETCH_HEAD
+          else
+            git checkout --orphan ci-log
+            git rm -rf . || true
+          fi
+          printf '%s sha=%s at=%s\n' "$STATUS" "${GITHUB_SHA:-?}" "$(date -u +%FT%TZ)" >> ci-log.txt
+          git add ci-log.txt
+          git commit -m "ci-log: $STATUS on ${GITHUB_SHA::7}"
+          git push origin ci-log
+
+  doctor:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true # gateway health is informational, never blocks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Brain health check (keyless)
+        run: node src/index.js doctor
+
+  self-review:
+    if: >-
+      false && (
+      github.event_name == 'pull_request' ||
+      (
+        github.event_name == 'issue_comment' &&
+        startsWith(github.event.comment.body, '@engineer-buddy review') &&
+        github.event.comment.user.type != 'Bot' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      ))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: target
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Review this repo's own PR (self-dogfooding)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          PR="${{ github.event.pull_request.number || github.event.issue.number }}"
+          node "$GITHUB_WORKSPACE/engine/src/index.js" pr-review \
+            --repo "${{ github.repository }}" \
+            --pr "$PR" \
+            --config "$GITHUB_WORKSPACE/engine/buddy.config.json" \
+            --repo-dir "$GITHUB_WORKSPACE/target"
+
+  self-triage:
+    if: false && github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Auto-triage new issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node src/index.js triage \
+            --repo "${{ github.repository }}" \
+            --issue "${{ github.event.issue.number }}" \
+            --repo-dir "$GITHUB_WORKSPACE"
+
+  self-command:
+    if: >-
+      false &&
+      github.event_name == 'issue_comment' &&
+      !startsWith(github.event.comment.body, '@engineer-buddy review') &&
+      startsWith(github.event.comment.body, '@engineer-buddy') &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Parse command
+        id: cmd
+        env:
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          LOWER="$(echo "$BODY" | head -1 | tr '[:upper:]' '[:lower:]' | xargs)"
+          case "$LOWER" in
+            "@engineer-buddy fix"*)   echo "skill=fix"   >> "$GITHUB_OUTPUT";;
+            "@engineer-buddy try"*)   echo "skill=fix"   >> "$GITHUB_OUTPUT";;
+            "@engineer-buddy audit"*) echo "skill=audit" >> "$GITHUB_OUTPUT";;
+            "@engineer-buddy notes"*) echo "skill=notes" >> "$GITHUB_OUTPUT";;
+            *)                        echo "skill=help"  >> "$GITHUB_OUTPUT";;
+          esac
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.cmd.outputs.skill != 'none'
+        with:
+          node-version: 22
+
+      - name: Fix an issue (issue → branch → tests → PR)
+        if: steps.cmd.outputs.skill == 'fix'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          ISSUE_NUM="$(printf '%s\n' "$BODY" | head -1 | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
+          node src/index.js fix-issue \
+            --repo "${{ github.repository }}" \
+            --issue "${ISSUE_NUM:-${{ github.event.issue.number }}}" \
+            --repo-dir "$GITHUB_WORKSPACE"
+
+      - name: Audit dependencies
+        if: steps.cmd.outputs.skill == 'audit'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node src/index.js dep-audit \
+            --repo "${{ github.repository }}" \
+            --repo-dir "$GITHUB_WORKSPACE"
+
+      - name: Draft release notes
+        if: steps.cmd.outputs.skill == 'notes'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node src/index.js release-notes \
+            --repo "${{ github.repository }}" \
+            --post-issue "${{ github.event.issue.number }}"
+
+      - name: Reply with help
+        if: steps.cmd.outputs.skill == 'help'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          node -e "
+            import('./src/commands.js').then(m => {
+              const body = m.helpMarkdown();
+              const gh = process.env.GITHUB_API || 'https://api.github.com';
+              fetch(\`\${gh}/repos/\${process.env.GITHUB_REPOSITORY}/issues/\${process.env.NUMBER}/comments\`, {
+                method: 'POST',
+                headers: {
+                  Authorization: \`Bearer \${process.env.GITHUB_TOKEN}\`,
+                  'User-Agent': 'engineer-buddy',
+                  Accept: 'application/vnd.github+json',
+                },
+                body: JSON.stringify({ body }),
+              });
+            });
+          "
+
+  weekly-audit:
+    if: false && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Weekly dependency self-audit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node src/index.js dep-audit \
+            --repo "${{ github.repository }}" \
+            --repo-dir "$GITHUB_WORKSPACE"

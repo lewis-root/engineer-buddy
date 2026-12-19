@@ -1,0 +1,245 @@
+// spawn.rt — the crate's single foreign boundary.
+//
+// Rattle's standard library cannot start a process (there is no
+// `std::process::Command`), so the shell tool reaches libc directly:
+// pipe + fork + execve + poll + waitpid. This module is listed as `unproved`
+// in BUILD.bazel: the import's contract is taken as an axiom and no theorem
+// covers the resulting executable. Every other module keeps its proofs.
+//
+// Fork rules honoured here (see the FFI README): the child immediately execs,
+// it never returns to Rattle code, and the caller must be single-threaded.
+
+#![dialect(Rust)]
+
+use crate::shell::{is_allowed_command, refusal, ShellConfig};
+use crate::tools::{clip, Observation};
+
+use std::ffi::c_char;
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+const POLLIN: i16 = 1;
+const SIGKILL: i32 = 9;
+const WNOHANG: i32 = 1;
+
+unsafe extern "C" {
+    fn pipe(fds: *mut i32) -> i32;
+    fn fork() -> i32;
+    fn dup2(old: i32, new: i32) -> i32;
+    fn close(fd: i32) -> i32;
+    fn read(fd: i32, buffer: *mut u8, count: usize) -> isize;
+    fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> i32;
+    fn poll(fds: *mut PollFd, count: u64, timeout_ms: i32) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
+    fn _exit(code: i32) -> !;
+}
+
+fn c_string(text: &str) -> Vec<u8> {
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    bytes
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Captured {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+}
+
+/// Run one already-vetted command line through `/bin/sh -c`.
+///
+/// `timeout_ms` bounds the whole read loop; a command that outlives it is
+/// killed with SIGKILL. Output is capped at `max_chars`.
+///
+/// Everything the child needs is built before `fork`, so the child allocates
+/// nothing and touches no Rattle data structure — it only wires the pipes and
+/// execs, which is the discipline the FFI README requires.
+pub fn spawn_capture(command: &str, timeout_ms: u64, max_chars: usize) -> Captured {
+    let shell = c_string("/bin/sh");
+    let flag = c_string("-c");
+    let program = c_string(command);
+    let path = c_string("PATH=/usr/local/bin:/usr/bin:/bin");
+    let home = c_string("HOME=/tmp");
+    let term = c_string("TERM=dumb");
+
+    let argv: [*const c_char; 4] = [
+        shell.as_ptr() as *const c_char,
+        flag.as_ptr() as *const c_char,
+        program.as_ptr() as *const c_char,
+        std::ptr::null(),
+    ];
+    let envp: [*const c_char; 4] = [
+        path.as_ptr() as *const c_char,
+        home.as_ptr() as *const c_char,
+        term.as_ptr() as *const c_char,
+        std::ptr::null(),
+    ];
+
+    let mut out_fds = [0i32; 2];
+    let mut err_fds = [0i32; 2];
+    unsafe {
+        if pipe(out_fds.as_mut_ptr()) != 0 {
+            return failed("cannot create stdout pipe");
+        }
+        if pipe(err_fds.as_mut_ptr()) != 0 {
+            close(out_fds[0]);
+            close(out_fds[1]);
+            return failed("cannot create stderr pipe");
+        }
+
+        let pid = fork();
+        if pid < 0 {
+            close(out_fds[0]);
+            close(out_fds[1]);
+            close(err_fds[0]);
+            close(err_fds[1]);
+            return failed("cannot fork");
+        }
+
+        if pid == 0 {
+            // Child: wire the pipes and exec. Nothing below this point may
+            // return to Rattle code.
+            close(out_fds[0]);
+            close(err_fds[0]);
+            dup2(out_fds[1], 1);
+            dup2(err_fds[1], 2);
+            close(out_fds[1]);
+            close(err_fds[1]);
+            execve(shell.as_ptr() as *const c_char, argv.as_ptr(), envp.as_ptr());
+            _exit(127);
+        }
+
+        // Parent.
+        close(out_fds[1]);
+        close(err_fds[1]);
+
+        let deadline = crate::brain::now_ms() + timeout_ms;
+        let mut out_bytes: Vec<u8> = Vec::new();
+        let mut err_bytes: Vec<u8> = Vec::new();
+        let mut timed_out = false;
+        let mut open_fds: Vec<i32> = vec![out_fds[0], err_fds[0]];
+
+        while !open_fds.is_empty() {
+            let now = crate::brain::now_ms();
+            if now >= deadline {
+                timed_out = true;
+                kill(pid, SIGKILL);
+                break;
+            }
+            let remaining = (deadline - now).min(50) as i32;
+            let mut polled: Vec<PollFd> = open_fds
+                .iter()
+                .map(|fd| PollFd { fd: *fd, events: POLLIN, revents: 0 })
+                .collect();
+            let ready = poll(polled.as_mut_ptr(), polled.len() as u64, remaining);
+            if ready < 0 {
+                break;
+            }
+            let mut index = 0;
+            while index < open_fds.len() {
+                let fd = open_fds[index];
+                let mut buffer = [0u8; 4096];
+                let count = read(fd, buffer.as_mut_ptr(), buffer.len());
+                if count > 0 {
+                    let chunk = &buffer[..count as usize];
+                    if fd == out_fds[0] {
+                        if out_bytes.len() < max_chars * 2 {
+                            out_bytes.extend_from_slice(chunk);
+                        }
+                    } else if err_bytes.len() < max_chars * 2 {
+                        err_bytes.extend_from_slice(chunk);
+                    }
+                } else if count == 0 {
+                    close(fd);
+                    open_fds.remove(index);
+                    continue;
+                }
+                index += 1;
+            }
+        }
+        for fd in &open_fds {
+            close(*fd);
+        }
+
+        let mut status: i32 = 0;
+        waitpid(pid, &mut status, 0);
+
+        Captured {
+            code: exit_code(status),
+            stdout: clip(&crate::tools::bytes_to_text(&out_bytes), max_chars),
+            stderr: clip(&crate::tools::bytes_to_text(&err_bytes), max_chars),
+            timed_out,
+        }
+    }
+}
+
+fn exit_code(status: i32) -> i32 {
+    if status & 0x7f == 0 {
+        (status >> 8) & 0xff
+    } else {
+        -1
+    }
+}
+
+fn failed(message: &str) -> Captured {
+    Captured { code: -1, stdout: String::new(), stderr: message.to_string(), timed_out: false }
+}
+
+/// The runner the tool layer injects. Policy first, then the boundary.
+pub fn run(command: &str, config: &ShellConfig) -> Observation {
+    if !is_allowed_command(command) {
+        return Observation { ok: false, text: refusal(command) };
+    }
+    let captured = spawn_capture(command, config.timeout_ms, config.max_output_chars);
+    let mut text = String::new();
+    if !captured.stdout.is_empty() {
+        text.push_str(&captured.stdout);
+    }
+    if !captured.stderr.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("[stderr]\n");
+        text.push_str(&captured.stderr);
+    }
+    if captured.timed_out {
+        text.push_str(&format!("\n[timed out after {}ms]", config.timeout_ms));
+    }
+    text.push_str(&format!("\n[exit {}]", captured.code));
+    Observation { ok: captured.code == 0 && !captured.timed_out, text }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_status_decoding() {
+        assert_eq!(exit_code(0), 0);
+        assert_eq!(exit_code(1 << 8), 1);
+        assert_eq!(exit_code(9), -1);
+    }
+
+    #[test]
+    fn refusals_never_reach_the_boundary() {
+        let config = ShellConfig::default();
+        let result = run("rm -rf /", &config);
+        assert!(!result.ok);
+        assert!(result.text.contains("not allowed"));
+    }
+
+    #[test]
+    fn a_vetted_command_runs() {
+        let config = ShellConfig { timeout_ms: 10_000, max_output_chars: 10_000 };
+        let result = run("git status", &config);
+        assert!(result.text.contains("[exit "));
+    }
+}

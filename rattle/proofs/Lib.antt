@@ -1,0 +1,10 @@
+-- Copyright 2026 Buddy Code contributors
+-- SPDX-License-Identifier: MIT
+--
+-- Proofs for the buddy crate.
+--
+-- A default tactic tries every goal the crate leaves open. With no functional
+-- contracts in the crate there are no goals beyond the dialect's memory-safety
+-- obligations, which the compiler discharges itself.
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

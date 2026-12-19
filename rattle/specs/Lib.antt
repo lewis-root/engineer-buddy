@@ -1,0 +1,15 @@
+-- Copyright 2026 Buddy Code contributors
+-- SPDX-License-Identifier: MIT
+--
+-- Specifications for the buddy crate.
+--
+-- The crate is written in Rattle's Rust dialect, so the compiler proves memory
+-- safety for every module without contracts. Functional contracts belong here:
+-- each `abbrev` defined in this file becomes the vocabulary a `requires` or
+-- `ensures` clause can use, and each one is checked by AnTT like any other
+-- definition.
+--
+-- No function in the crate carries a functional contract yet, so this module is
+-- the empty vocabulary. The planned contracts are listed in
+-- docs/03-design.md §"Verification plan" and each will be added together with
+-- its proof in proofs/Lib.antt.

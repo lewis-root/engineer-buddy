@@ -1,0 +1,206 @@
+// main.rt — the CLI.
+//
+//   buddy                       interactive session in this directory
+//   buddy -p "task"             one-shot autonomous task
+//   buddy ask "prompt"          one-off question, no tools
+//   buddy tools                 the tool catalog
+//   buddy doctor                gateway configuration and a local probe
+//   buddy --version | --help
+
+#![dialect(Rust)]
+
+mod agent;
+mod bench;
+mod brain;
+mod config;
+mod diff;
+mod http;
+mod json;
+mod plan;
+mod policy;
+mod protocol;
+mod repl;
+mod shell;
+mod spawn;
+mod text;
+mod tokens;
+mod tools;
+
+use crate::agent::AgentConfig;
+use crate::brain::{Message, Router};
+use crate::config::Config;
+use crate::repl::Session;
+use crate::shell::ShellConfig;
+use crate::tools::Dispatcher;
+
+fn usage() -> String {
+    let mut out = String::new();
+    out.push_str("Buddy Code (Rattle) ");
+    out.push_str(repl::VERSION);
+    out.push_str("\n\n");
+    out.push_str("  buddy                    interactive session in this directory\n");
+    out.push_str("  buddy -p \"task\"          one-shot autonomous task\n");
+    out.push_str("  buddy ask \"prompt\"       one-off question, no tools\n");
+    out.push_str("  buddy tools              list the tool catalog\n");
+    out.push_str("  buddy doctor             gateway configuration and a local probe\n");
+    out.push_str("  buddy bench [n]          in-process microbenchmarks as JSON\n");
+    out.push_str("  buddy --version          print the version\n");
+    out.push_str("  buddy --help             this text\n\n");
+    out.push_str("Environment: BUDDY_CONFIG (config path), BUDDY_MODEL, BUDDY_MAX_STEPS.\n");
+    out
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let config_path = std::env::var("BUDDY_CONFIG").unwrap_or_else(|_| "buddy.config.json".to_string());
+    let mut config = Config::load(&config_path);
+    if let Ok(steps) = std::env::var("BUDDY_MAX_STEPS") {
+        if let Ok(value) = steps.parse::<usize>() {
+            config.max_steps = value;
+        }
+    }
+    if let Ok(model) = std::env::var("BUDDY_MODEL") {
+        config.model_override = Some(model);
+    }
+
+    let root = std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .as_path()
+        .display()
+        .to_string();
+
+    match args.first().map(|s| s.as_str()) {
+        None => interactive(&config, &root),
+        Some("--version") | Some("-v") => {
+            println!("buddy (rattle) v{}", repl::VERSION);
+        }
+        Some("--help") | Some("-h") | Some("help") => {
+            print!("{}", usage());
+        }
+        Some("tools") => {
+            for spec in crate::tools::catalog() {
+                println!("  {:<12} {}", spec.name, spec.description);
+            }
+        }
+        Some("doctor") => doctor(&config),
+        Some("bench") => {
+            let iterations = args
+                .get(1)
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(2000);
+            println!("{}", bench::run(iterations).to_string());
+        }
+        Some("ask") => {
+            let prompt = args[1..].join(" ");
+            if prompt.trim().is_empty() {
+                eprintln!("usage: buddy ask \"prompt\"");
+                std::process::exit(2);
+            }
+            one_shot(&config, &root, &prompt);
+        }
+        Some("-p") | Some("--print") => {
+            let task = args[1..].join(" ");
+            if task.trim().is_empty() {
+                eprintln!("usage: buddy -p \"task\"");
+                std::process::exit(2);
+            }
+            one_shot(&config, &root, &task);
+        }
+        Some(other) => {
+            eprintln!("unknown command: {}\n", other);
+            print!("{}", usage());
+            std::process::exit(2);
+        }
+    }
+}
+
+fn dispatcher<'a>(root: &str, config: &Config) -> Dispatcher<'a> {
+    Dispatcher {
+        root: root.to_string(),
+        policy: config.policy.clone(),
+        shell: &run_shell,
+        max_output_chars: 40_000,
+        max_search_hits: 200,
+        max_list_entries: 500,
+    }
+}
+
+fn run_shell(command: &str) -> crate::tools::Observation {
+    crate::spawn::run(command, &ShellConfig::default())
+}
+
+fn agent_config(config: &Config) -> AgentConfig {
+    AgentConfig {
+        max_steps: config.max_steps,
+        max_tokens: config.max_tokens,
+        max_observation_chars: 4000,
+    }
+}
+
+fn interactive(config: &Config, root: &str) {
+    let router = Router::from_config(config);
+    let dispatcher = dispatcher(root, config);
+    let mut session = Session::new(config.clone(), router, dispatcher, agent_config(config));
+    let code = repl::repl(&mut session);
+    std::process::exit(code);
+}
+
+fn one_shot(config: &Config, root: &str, task: &str) {
+    let mut router = Router::from_config(config);
+    let dispatcher = dispatcher(root, config);
+    let result = agent::run(&mut router, &dispatcher, "", task, &agent_config(config));
+    print!("{}", repl::render_result(&result));
+    std::process::exit(if result.finished { 0 } else { 1 });
+}
+
+fn doctor(config: &Config) {
+    println!("buddy (rattle) v{}", repl::VERSION);
+    println!("config gateways, in failover order:");
+    for name in config.active_order() {
+        if let Some(gateway) = config.gateway(&name) {
+            println!(
+                "  {:<12} {}  models: {}  ctx: {}",
+                gateway.name,
+                gateway.base_url,
+                gateway.models.join(", "),
+                gateway.ctx_limit
+            );
+        }
+    }
+    println!("inactive: {}", config
+        .gateways
+        .iter()
+        .filter(|g| !g.enabled)
+        .map(|g| g.name.clone())
+        .collect::<Vec<String>>()
+        .join(", "));
+    for warning in &config.warnings {
+        println!("warning: {}", warning);
+    }
+
+    // Probe the first plain-http gateway (ollama by default). HTTPS gateways
+    // need the TLS layer this build does not include, and doctor says so.
+    let mut probed = false;
+    for name in config.active_order() {
+        if let Some(gateway) = config.gateway(&name) {
+            if gateway.base_url.starts_with("http://") {
+                let mut router = Router::new(
+                    vec![Box::new(brain::OpenAiGateway::new(gateway.clone(), 5_000))],
+                    vec![gateway.name.clone()],
+                    1,
+                    1_000,
+                );
+                let reply = router.chat(&[Message::user("Reply with the single word: ready")], 32);
+                match reply {
+                    Ok(reply) => println!("probe {}: ok ({}, {} ms)", gateway.name, reply.model, reply.latency_ms),
+                    Err(error) => println!("probe {}: failed — {}", gateway.name, error.message()),
+                }
+                probed = true;
+                break;
+            }
+        }
+    }
+    if !probed {
+        println!("probe: no plain-http gateway is enabled; https needs the documented TLS FFI build");
+    }
+}
