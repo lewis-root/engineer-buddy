@@ -40,26 +40,73 @@ scripts/rustc-check.sh --test     # 88 passed; 0 failed
 
 ## 2. Running them
 
-With Bazel, from `rattle/`:
+### 2.1 Under the Rattle compiler, with no rustc and no Bazel
 
 ```bash
-bazel test //:buddy_test
+scripts/rattle-test.sh                  # build the tests, run all 108
+scripts/rattle-test.sh --compare-mirror # also check the name sets agree
+scripts/rattle-test.sh --filter policy  # one module
 ```
 
-Without Bazel, the compiler itself runs them: `build --tests` keeps the crate's
-test entry points and reads `ForTests.antt`, and `test-list ROOT` writes each
-test's id, name and required ending for a harness to call. `build.sh --test`
-drives that path; `04-build.md` has the flags.
+Result, reproducible from a clean checkout with `build/native/libs` present:
 
-The host-compiler path needs no toolchain at all:
+```
+108 passed, 0 failed
+```
+
+The path is the compiler's own, run by hand. `interface`, `codegen-interface`,
+`bodies` and `object` all take `--tests`, which keeps the `#[test]` functions in
+the crate's object instead of discarding them; `test-list` writes one line per
+test, `<id> <name> <expected> [<text>]`, with the id the harness passes back in
+`argv[1]`. The harness is `rattle/harness/plain.rt` (vendored from the compiler,
+Apache-2.0), whose `with_tests!(run_requested)` builtin expands to a call of each
+test, compiled as an ordinary program that depends on the test-bearing crate.
+`rattle/harness/run_tests.sh` then runs each test **in a process of its own** and
+reads the exit status: 50 passed, 51 returned an error, 52 no such test, 132
+panicked (SIGILL), 133 out of room, 124 timeout.
+
+That contract is why a pass here means something: the tests are not merely
+compiled, they execute as Rattle's own machine code, one process each, and a
+panic cannot be mistaken for a pass.
+
+| measurement | native (Rattle) | rustc mirror |
+|---|---|---|
+| tests | 108 | 108 |
+| names identical | yes (`--compare-mirror`) | — |
+| build + run, whole script | **1.04 s** | 2.5 s + 0.04 s |
+| run only, one process per test | 0.41 s | — |
+| run only, one process, threads | — | 0.04 s |
+
+The last two rows are a methodology difference, not a compiler one: the Rattle
+driver forks a process per test (the compiler's rule, so a panic in one cannot
+touch another), and cargo runs them all in threads in one process. Per test the
+fork costs about 3.8 ms, which is the same order as the test bodies themselves.
+
+### 2.2 What the native run does not cover
+
+- **No `io` clauses.** The compiler has a second harness (`with_io.rt`) for
+  tests that declare an `io` clause, because those need the log of system calls
+  a proved program keeps. Buddy's tests have none, so the suite builds only the
+  plain harness. A test with an `io` clause would need that harness added to
+  `rattle/harness/`, and `docs/10-limitations.md` says so.
+- **No `ForTests.antt`.** `--tests` reads one when the crate is being *proved*
+  (it declares the tests to the logic). This crate is unproved, so the file is
+  not consulted and does not exist.
+- **No Bazel.** `rattle/BUILD.bazel` still declares `rattle_test`, and it would
+  run the same tests under Bazel if Bazel were present. It is not present on
+  this machine; `scripts/rattle-test.sh` is the reproducible path and the two
+  do not disagree about anything except which driver prints the results.
+
+### 2.3 Under the host compiler
 
 ```bash
-scripts/rustc-check.sh --test
+scripts/rustc-check.sh --test    # 108 passed
 ```
 
-Both suites run against the native Rattle binary and pass: **16/16** CLI checks
-and **12/12** loop checks. The native binary is the one that matters; the mirror
-is kept because it isolates the port's design from the compiler.
+The mirror exists to isolate the port's design from the compiler: when a test
+fails natively but passes here, the difference is the compiler, and when it
+fails in both, it is the code. Both suites run against the native Rattle binary
+and pass: **16/16** CLI checks and **14/14** loop checks.
 
 ## 3. Cross-implementation tests
 
