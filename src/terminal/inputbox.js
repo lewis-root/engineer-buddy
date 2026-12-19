@@ -164,7 +164,7 @@ function withCursor(line, ci) {
 // input row out of the box. `cursor` is the 0-based screen row/column of the
 // hardware caret, so the renderer can park the real cursor inside the input.
 export function layoutFrame(state, cols) {
-  const termCols = Math.max(20, Math.floor(Number(cols) || 80));
+  const termCols = Math.max(12, Math.floor(Number(cols) || 80));
   const W = Math.min(termCols - 1, 100); // total width incl. 2-col indent
 
   // ── transcript viewer (ctrl+r, v0.31.0) ── replaces the whole frame: the
@@ -298,8 +298,12 @@ export function layoutFrame(state, cols) {
 
   shown.forEach((cl, i) => {
     const prefix = i === 0 ? `${c.gray('>')} ` : '  ';
-    const pad = Math.max(0, TW - strWidth(cl));
-    lines.push(`  │ ${prefix}${cl}${' '.repeat(pad)} │`);
+    // On very narrow terminals wrapContent can hand back a row wider than
+    // TW; clipping the assembled line would eat the right border. Fit the
+    // content first, then pad, so every row keeps its closing │.
+    const content = truncateAnsi(cl, Math.max(1, TW));
+    const pad = Math.max(0, TW - strWidth(content));
+    lines.push(`  │ ${prefix}${content}${' '.repeat(pad)} │`);
   });
 
   lines.push(border('╰', '╯'));

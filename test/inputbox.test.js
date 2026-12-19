@@ -233,7 +233,7 @@ test('buildFrame: CJK text is measured double-width and never overflows', () => 
 // terminals, which desynced the erase math and scrolled the input row away.
 
 test('buildFrame: every line leaves the final terminal column free', () => {
-  for (const cols of [20, 30, 34, 50, 80, 100]) {
+  for (const cols of [12, 15, 18, 20, 30, 34, 50, 80, 100]) {
     const lines = buildFrame({ ...BASE_STATE, text: 'x'.repeat(300), cursor: 300 }, cols);
     for (const l of lines) {
       assert.ok(strWidth(l) <= cols - 1, `cols=${cols}: width ${strWidth(l)} fills the terminal`);
@@ -289,7 +289,7 @@ test('layoutFrame: an empty draft parks the caret at the prompt, not after the p
 });
 
 test('layoutFrame: caret stays inside the visible input box at every terminal size', () => {
-  for (const cols of [20, 24, 30, 34, 40, 50, 60, 79, 80, 100, 120, 160, 220]) {
+  for (const cols of [12, 15, 18, 20, 24, 30, 34, 40, 50, 60, 79, 80, 100, 120, 160, 220]) {
     for (const [text, cursor] of [['', 0], ['a', 1], ['hello world', 5], ['x'.repeat(300), 300], ['修'.repeat(80), 80]]) {
       const { lines, cursor: caret } = layoutFrame({ ...BASE_STATE, text, cursor }, cols);
       assert.ok(caret, `cols=${cols}: a caret cell must be reported`);

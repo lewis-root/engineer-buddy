@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.71.1
+
+- **Composer stays visible on narrow terminals.** The input frame now scales down to 12 columns instead of assuming 20, and each input row is clipped before padding so the closing `│` survives. Before this, a terminal at 12–19 columns reflowed the box across extra rows and the right border could be eaten by the final truncation; the caret still parked inside the prompt row. A width-only resize now repaints the shorter new frame at the bottom of the reflowed region instead of jumping to the top with blank rows below. The regression matrix now covers 12, 15 and 18 columns alongside the existing widths, and a renderer test pins the bottom-anchored shrink.
+- **Tests.** 1,823 total · 1,814 pass · 0 fail · 9 environment skips. The new renderer test pins the bottom-anchored width shrink; the inputbox matrix adds 12, 15 and 18 columns.
+
 ## What changed in 0.71.0
 
 This release turns `/sandbox` from a network-namespace toggle into a real boundary where the operating system supports one.

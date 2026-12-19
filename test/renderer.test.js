@@ -161,6 +161,26 @@ test('renderer: a width shrink erases the reflowed old frame, not the old row co
   assert.equal(r.rows, 6, 'the reflowed frame is 6 rows at 80 cols');
 });
 
+test('renderer: a width shrink paints a shorter frame at the bottom of the reflowed region', () => {
+  const out = fakeOut();
+  out.columns = 100;
+  out.rows = 30;
+  const wide = 'x'.repeat(98);
+  const r = createRenderer({
+    out,
+    frame: () => (out.columns >= 100
+      ? [`╭${wide}╮`, `│ ${wide.slice(2)} │`, `╰${wide}╯`]
+      : ['short', '> x']),
+  });
+  r.render();
+  out.columns = 80; // old frame reflows to 6 rows; new frame is 2
+  r.resize();
+  const seq = out.writes[out.writes.length - 1];
+  assert.match(seq, /\x1b\[4B/, 'paint must move down to the bottom of the old region');
+  assert.ok(seq.endsWith('short\r\n> x'), `got: ${JSON.stringify(seq)}`);
+  assert.equal(r.rows, 2);
+});
+
 test('renderer: shrinking both axes anchors the erase at the bottom of the new screen', () => {
   const out = fakeOut();
   out.columns = 120;

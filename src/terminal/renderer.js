@@ -46,7 +46,7 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
   let termCols = 0;      // terminal width at the last paint
   let resizeAnchor = 0;  // absolute row to erase from after a reflowing resize
 
-  const cols = () => Math.max(20, (out.columns ?? process.stdout?.columns) || 80);
+  const cols = () => Math.max(12, (out.columns ?? process.stdout?.columns) || 80);
   const rowsOf = () => Math.max(0, Number(out.rows ?? process.stdout?.rows) || 0);
 
   // Frame lines are joined with an explicit CRLF. Relying on the terminal's
@@ -105,8 +105,12 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
     lastCursor = null;
   }
 
-  /** Re-render the dynamic region in place (state changed). ONE write. */
-  function render(force = false) {
+  /** Re-render the dynamic region in place (state changed). ONE write.
+   *  `anchorBottom` is used after a width-only resize: the terminal reflowed
+   *  the old frame into a taller region, but the new frame is shorter. Move
+   *  down before painting so the composer stays at the bottom of that region
+   *  instead of jumping to its top with blank rows underneath. */
+  function render(force = false, anchorBottom = 0) {
     if (closed || typeof frame !== 'function') return;
     const { lines, cursor } = nextFrame();
     if (lines.length === 0) {
@@ -120,9 +124,10 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
     if (!force && text === lastFrame && cursorKey === lastCursor && frameRows > 0) return; // identical frame — zero bytes
     const rows = rowCount(text, cols());
     const move = cursorSeq(cursor, rows);
+    const down = anchorBottom > 0 ? `\x1b[${Math.floor(anchorBottom)}B` : '';
     // No previous frame: still anchor at column 0 — the preceding print may
     // have ended with LF alone on an OPOST-off terminal.
-    out.write((frameRows > 0 ? eraseSeq() : '\r') + text + move + visSeq(cursor)); // ONE write: the terminal never sees the blank
+    out.write((frameRows > 0 ? eraseSeq() : '\r') + down + text + move + visSeq(cursor)); // ONE write: the terminal never sees the blank
     frameRows = rows;
     cursorRow = cursor ? Math.max(0, Math.min(Number(cursor.row) || 0, rows - 1)) : rows - 1;
     lastFrame = text;
@@ -202,6 +207,7 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
     const nextRows = rowsOf();
     const widthShrank = termCols > 0 && nextCols < termCols;
     const heightShrank = termRows > 0 && nextRows > 0 && nextRows < termRows;
+    let anchorBottom = 0;
     if (frameRows > 0 && lastFrame) {
       const reflowed = reflowedFrameState(widthShrank);
       frameRows = reflowed.rows;
@@ -210,9 +216,15 @@ export function createRenderer({ out, frame = null, onPrint = null, cursorVisibi
       // caret to the bottom. Anchor the erase to the bottom `frameRows` rows.
       if (widthShrank && heightShrank) {
         resizeAnchor = Math.max(1, nextRows - reflowed.rows + 1);
+      } else if (widthShrank) {
+        // Width-only reflow can make the OLD frame taller than the new one.
+        // Erase the old region, then paint the shorter frame at its bottom.
+        const spec = nextFrame();
+        const newRows = spec.lines.length ? rowCount(joinFrame(spec.lines), nextCols) : 0;
+        anchorBottom = Math.max(0, reflowed.rows - newRows);
       }
     }
-    render(true);
+    render(true, anchorBottom);
     termRows = nextRows;
     termCols = nextCols;
   }
