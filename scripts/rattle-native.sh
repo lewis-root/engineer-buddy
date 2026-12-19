@@ -1,72 +1,96 @@
-#!/bin/bash
-# rattle-native.sh — build Buddy Code with the real Rattle compiler.
+#!/usr/bin/env bash
+# rattle-native.sh — build the port with the Rattle compiler, no rustc anywhere.
 #
-#   scripts/rattle-native.sh interfaces     # library crates -> build/*.rti
-#   scripts/rattle-native.sh build          # the program -> build/buddy-rattle
-#   scripts/rattle-native.sh all            # both
+# The stage-1 bootstrap compiler has six steps and no `build`, so this script
+# runs them by hand in dependency order. The seven library crates become
+# interfaces, codegen interfaces and objects once; they are cached under
+# build/native/libs/ and reused until you pass --clean.
 #
-# Needs a Rattle compiler (stage 1 is enough for --unproved) at $RATTLE_BIN, or
-# $RATTLE_SRC/build/stage1/bootstrap. See docs/11-native-build.md.
-set -uo pipefail
+#   scripts/rattle-native.sh              build build/native/buddy
+#   scripts/rattle-native.sh --clean      rebuild the libraries too
+#   scripts/rattle-native.sh --libs-only  stop after the libraries
+#
+# Environment: RATTLE_BIN (the compiler), RATTLE_SRC (its source tree).
+set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
-src=${RATTLE_SRC:-/workspace/rattle-src}
-RATTLE=${RATTLE_BIN:-$src/rattle/build/stage1/bootstrap}
-lib=$src/rattle/library
-out=$root/build/native
-crate=buddy
-mkdir -p "$out"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RATTLE_SRC="${RATTLE_SRC:-/workspace/rattle-src}"
+R="${RATTLE_BIN:-$RATTLE_SRC/rattle/build/stage1/bootstrap}"
+LIB="$RATTLE_SRC/rattle/library"
+OUT="$HERE/build/native"
+SRC="$HERE/rattle/src"
+NAME=buddy
 
-if [ ! -x "$RATTLE" ]; then
-  echo "no Rattle compiler at $RATTLE" >&2
-  echo "build it first: see docs/11-native-build.md" >&2
-  exit 2
-fi
+clean=0 libs_only=0
+for arg in "$@"; do
+  case "$arg" in
+    --clean) clean=1 ;;
+    --libs-only) libs_only=1 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
 
-# Dependency order, from rattle-src/rattle/library/*/BUILD.bazel.
-crates=(core os access heap global alloc std)
-declare -A deps=(
+[ -x "$R" ] || { echo "no Rattle compiler at $R" >&2; echo "see docs/11-native-build.md" >&2; exit 2; }
+
+order=(core os access heap global alloc std)
+declare -A below=(
   [core]=""
   [os]="core"
-  [access]="core,os"
-  [heap]="core,os,access"
+  [access]="core os"
+  [heap]="core os access"
   [global]="core"
-  [alloc]="core,global"
-  [std]="core,os,access,heap,global,alloc"
+  [alloc]="core global"
+  [std]="core os access heap global alloc"
 )
 
-build_interfaces() {
-  local name below words
-  for name in "${crates[@]}"; do
-    below=${deps[$name]}
-    words=(--crate-name "$name" --library-crates "${below:+$below,}$name")
-    local interfaces=()
-    local dep
-    for dep in ${below//,/ }; do
-      interfaces+=(--interface "$out/$dep.rti")
-    done
-    echo "interface $name"
-    "$RATTLE" interface "${words[@]}" "${interfaces[@]}" \
-      --output "$out/$name.rti" "$lib/$name/src/lib.rt" || return 1
-  done
-}
+mkdir -p "$OUT/libs" "$OUT/obj"
+if [ "$clean" = 1 ]; then rm -rf "$OUT/libs" "$OUT/obj"; mkdir -p "$OUT/libs" "$OUT/obj"; fi
 
-build_program() {
-  local words=() args=() dep
-  for dep in "${crates[@]}"; do
-    words+=(--interface "$out/$dep.rti")
-    args+=("$dep=$out/$dep.rti")
-  done
-  echo "build $crate"
-  "$RATTLE" build --unproved --crate-name "$crate" \
-    --library-crates "$(IFS=,; echo "${crates[*]}")" \
-    --output "$out/$crate" "${words[@]}" \
-    "${args[@]}" "$crate=$root/rattle/src/main.rt,core,std"
-}
+# The library crates, bottom up: interface, codegen interface, object.
+for c in "${order[@]}"; do
+  args=()
+  for d in ${below[$c]}; do args+=(--interface "$OUT/$d.rti" --codegen-interface "$OUT/$d.rtc"); done
+  libs="${below[$c]// /,}"; libs="${libs:+$libs,}$c"
+  if [ ! -f "$OUT/$c.rti" ]; then
+    echo "interface $c"
+    "$R" interface --crate-name "$c" --library-crates "$libs" "${args[@]}" \
+      --output "$OUT/$c.rti" "$LIB/$c/src/lib.rt"
+  fi
+  if [ ! -f "$OUT/$c.rtc" ]; then
+    echo "codegen-interface $c"
+    "$R" codegen-interface --crate-name "$c" --library-crates "$libs" "${args[@]}" \
+      --output "$OUT/$c.rtc" "$LIB/$c/src/lib.rt"
+  fi
+  if [ ! -f "$OUT/libs/$c.o" ]; then
+    echo "object $c"
+    "$R" object --baseline --crate-name "$c" --library-crates "$libs" "${args[@]}" \
+      --output "$OUT/libs/$c.o" "$LIB/$c/src/lib.rt"
+  fi
+done
+if [ "$libs_only" = 1 ]; then exit 0; fi
 
-case ${1:-all} in
-  interfaces) build_interfaces ;;
-  build) build_program ;;
-  all) build_interfaces && build_program ;;
-  *) echo "usage: $0 [interfaces|build|all]" >&2; exit 2 ;;
-esac
+# The program.
+args=()
+for c in "${order[@]}"; do args+=(--interface "$OUT/$c.rti" --codegen-interface "$OUT/$c.rtc"); done
+echo "object $NAME"
+"$R" object --baseline --crate-name "$NAME" --library-crates core,os,access,heap,global,alloc,std \
+  "${args[@]}" --output "$OUT/obj/$NAME.o" "$SRC/main.rt"
+
+# The image carries the foreign calls (`spawn.rt`, `signals.rt`), and the link
+# takes every object.
+objects=()
+for c in "${order[@]}"; do objects+=("$OUT/libs/$c.o"); done
+objects+=("$OUT/obj/$NAME.o")
+
+echo "imports"
+"$R" imports --crate-name "$NAME" --output "$OUT/obj/imports.o" "${objects[@]}"
+echo "cc"
+cc -o "$OUT/obj/image" "$OUT/obj/imports.o"
+echo "link"
+"$R" link --unproved --crate-name "$NAME" --image "$OUT/obj/image" \
+  --output "$OUT/$NAME" "${objects[@]}"
+
+echo
+echo "built $OUT/$NAME"
+"$OUT/$NAME" --version

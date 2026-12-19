@@ -2,39 +2,36 @@
 
 This is the honest list. Nothing here is softened.
 
-## 1. The Rattle compiler has not built the crate here
+## 1. What the Rattle compiler now builds, and what it does not
 
-The compiler bootstraps in stages and its own documentation asks for **12 cores,
-32 GiB RAM and 10 GB disk**. The machine used for this work has **4 cores,
-15 GiB RAM**. Stage 0 (`antt`, a plain Cargo build) took **13m33s**; stage 1 is
-a deliberately slow compiler and was still running when the work stopped, at
-its `names: core` pass. `06-verification.md` §5 records the exact point.
+**The crate compiles and links natively.** `build/native/buddy` is 2.4 MB,
+produced by the Rattle stage-1 bootstrap compiler with no `rustc` in the loop,
+and it runs: `--version`, `--help`, `tools`, `doctor`, `policy`, `bench`,
+`-p "<task>"`, and the e2e and CLI-surface suites pass against it (see
+`07-testing.md`). Getting there needed one source change, recorded in
+`11-native-build.md` §3.2: Rattle has no function-to-integer cast, so the
+approver hook and the SIGINT handler hold a boxed function pointer instead of a
+`usize`.
 
-What that does and does not mean:
+What remains true and must not be blurred:
 
-- **No Rattle source file has been type-checked by the Rattle compiler.** They
-  were written against `docs/GUIDE.md`, `docs/REFERENCE.md`, the standard
-  library sources and the compiler's own test programs. Expect first-build
-  errors to be ordinary Rust errors — borrow order, a trait bound, a std method
-  that differs — not design errors.
-- **The sources *are* type-checked, by the host Rust compiler.**
-  `scripts/rustc-check.sh` mirrors `src/*.rt` into a Cargo crate, strips
-  `#![dialect(Rust)]` and nothing else, and runs `cargo check --tests`: clean.
-  That is a real check of types and borrows and it proves nothing about the
-  Rattle toolchain, which is a strictly smaller language.
-- **All 87 tests run and pass** — under that same host mirror
-  (`scripts/rustc-check.sh --test` → `87 passed; 0 failed`). They have not run
-  under Rattle's own test harness.
-- **No proof has been discharged.** `specs/Lib.antt` is an empty vocabulary and
-  no function carries a contract, so there is nothing to discharge yet. The
-  memory-safety properties in `06-verification.md` §2 are what the dialect
-  guarantees for well-typed code; they are design intent here, not results.
-- **The benchmark column for the port is the host-Rust build of the same
-  sources**, not Rattle's codegen. `08-benchmarks.md` says so in its own
-  provenance section, above the table it applies to.
-
-Claiming more than this would be fabrication, and the brief for this work was
-explicit that fabricated results are worse than missing ones.
+- **The compiler is stage 1, whose backend is the baseline generator.** It is
+  correct and unoptimized. Every runtime number for the native column is a
+  baseline-generator number, and `08-benchmarks.md` says so at the table.
+  Stage 2 and up (optimizing backend, prover) are building; §5 of
+  `06-verification.md` records where.
+- **No theorem has been checked by the Rattle prover.** Stage 1 has no prover.
+  The contracts in `rattle/src` are written and unchecked; `12-rattle-
+  compatibility.md` lists them.
+- **The crate's own `#[test]` functions have not run under Rattle's harness.**
+  The bootstrap compiler has no test runner (no `test-list` step, no `build`
+  step), so the 108 tests run under the host-rustc mirror. They are a real
+  check of the code and of the Rattle-flavoured source, but not of Rattle's
+  runtime.
+- **The native column of the benchmark is the baseline generator.** It is 4x to
+  14x slower than Node on pure computation and 5x to 23x slower than
+  `rustc -O` on the same sources. That is a statement about stage 1, and
+  nothing here tests an optimizing Rattle backend, because none was built.
 
 ## 2. TLS
 

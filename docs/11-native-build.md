@@ -31,7 +31,8 @@ because stage 1 is what takes the hours.
 |---|---|
 | Host | 4 cores, 15 GiB RAM, no swap (the container refuses `swapon`), 20 GiB free on `/workspace` |
 | `antt` (stage 0) | built, `rattle-src/rattle/build/cargo/release/antt`, 61 MB |
-| stage 1 | resumable, in `build/stage1/bootstrap.work` |
+| stage 1 | **built**: `build/stage1/bootstrap`, 110 MB, 17:15 |
+| native program | **built**: `build/native/buddy`, 2.4 MB |
 | Recommendation from upstream | 12 cores, 32 GiB, 10 GB disk, 4–6 h |
 
 The machine is below the recommended size, and the container was restarted once
@@ -104,23 +105,105 @@ Two consequences:
 
 ## 3. Building the program
 
-The library crates are compiled to interfaces (`.rti`) first, then the program
-links against them:
+### 3.1 What the bootstrap compiler actually has
+
+Stage 1 is `compiler/cli/bootstrap`, and it implements exactly six steps
+(`compiler/cli/src/lib.rt`): `interface`, `codegen-interface`, `shims`, `mir`,
+`object` (with `--baseline`), `imports` and `link`. It has **no `build` step**
+— that is a `rattle/` command, and it orchestrates the others. So a native
+build is the six steps run by hand, in dependency order:
 
 ```sh
 R=rattle-src/rattle/build/stage1/bootstrap
 LIB=rattle-src/rattle/library
-$R interface --crate-name core  --library-crates core --output build/core.rti  $LIB/core/src/lib.rt
-$R interface --crate-name os    --library-crates core,os --interface build/core.rti --output build/os.rti $LIB/os/src/lib.rt
-# ... access, heap, global, alloc, std, in dependency order
-$R build --unproved --crate-name buddy --library-crates core,os,access,heap,global,alloc,std \
-    --output build/buddy-rattle \
-    core=build/core.rti os=build/os.rti ... buddy=rattle/src/main.rt,core,std
+OUT=build/native
+
+# 1. an interface and a codegen interface per library crate, bottom up
+$R interface         --crate-name core --library-crates core --output $OUT/core.rti $LIB/core/src/lib.rt
+$R codegen-interface --crate-name core --library-crates core --output $OUT/core.rtc $LIB/core/src/lib.rt
+# ... os, access, heap, global, alloc, std; each takes --interface/--codegen-interface
+#     for every crate below it, and --library-crates for the same set.
+
+# 2. one object per crate, also bottom up, with `--baseline`
+$R object --baseline --crate-name core --library-crates core \
+    --output $OUT/obj/core.o $LIB/core/src/lib.rt
+# ... the same for the program itself, against all seven interfaces
+
+# 3. an image for the foreign calls, then the link
+$R imports --crate-name buddy --output $OUT/obj/imports.o $OUT/obj/*.o
+cc -o $OUT/obj/image $OUT/obj/imports.o
+$R link --unproved --crate-name buddy --image $OUT/obj/image \
+    --output $OUT/buddy $OUT/obj/*.o
 ```
 
-Crate dependency order, from the Bazel rules: `core` → `os` → `access` → `heap`
-→ `global` → `alloc` → `std` (`std` depends on access, alloc, global, heap, os).
-`heap`, `alloc` and `std` are `const_eval` crates, so a program that uses a
-`static` takes their `.rtc` codegen interfaces too.
+`scripts/rattle-native.sh` is exactly this, with the seven library objects
+cached in `build/native/libs/` so a program rebuild costs seconds rather than
+minutes.
 
-`scripts/rattle-native.sh` is this sequence, with the interfaces cached.
+### 3.2 The one source change the compiler forced
+
+The port compiled to the last two type errors, and both were the same missing
+feature: **Rattle has no function-to-integer cast**. `approver as usize` and
+`on_interrupt as usize` are legal Rust and are not legal Rattle. Two rewrites,
+both verified natively afterwards:
+
+| Was | Is | Why |
+|---|---|---|
+| `static APPROVER: AtomicUsize` + `approver as usize` + `transmute` | `static APPROVER: AtomicPtr<Approver>` + `Box::into_raw(Box::new(approver))` | a boxed function pointer has an address the static can hold; no cast through an integer |
+| `fn signal(signum: i32, handler: usize)` + `handler as usize` | `fn signal(signum: i32, handler: extern "C" fn(i32))` | the parameter is a function pointer, so it is typed as one and the ABI passes its address |
+
+Both were checked in isolation first (a 20-line program that installs a
+callback and calls `signal(2)`), then in the port.
+
+### 3.3 What it took, in wall time
+
+Measured on this machine (4 vCPU, 15 GiB, no swap), from a built stage 1:
+
+| Step | Time |
+|---|---|
+| stage 1 bootstrap (resumed from 1,759 of 2,679 MIR batches) | 2 h 12 m |
+| stage 1 bootstrap, from zero | ~4 h (the earlier run, before the container restarted) |
+| seven library interfaces + codegen interfaces | 3 m 58 s |
+| seven library objects | 2 m 35 s |
+| `core.rti` alone (the largest single interface) | 1 m 15 s |
+| the program object | 9 s |
+| `imports` + `cc` + `link` | 8 s |
+| **native rebuild of the program, libraries cached** | **~20 s** |
+
+The result is `build/native/buddy`: 2.4 MB, statically linked, produced by the
+Rattle compiler with no `rustc` in the loop. It runs:
+
+```
+$ build/native/buddy --version
+buddy (rattle) v0.1.0-rattle
+```
+
+### 3.4 What is still stage 1
+
+Stage 1 uses the **baseline** generator: `--baseline` is mandatory for its
+`object` step, and the compiler's own usage text calls that generator "for
+bootstrapping and testing the compiler". It does not optimize. Every runtime
+number in `08-benchmarks.md` therefore measures *correct but unoptimized*
+Rattle codegen, and says so. Stage 2 (the whole compiler, with the prover) is
+building; see §4.
+
+## 4. Stage 2 and the prover
+
+`compile_with_prover build/stage1/bootstrap build/stage2` uses only steps stage
+1 has, so stage 1 can build stage 2 — it does not *prove* the compiler, it
+compiles the prover into it. Stage 3 is then a dev build by stage 2, and stage 4
+is the O3 build by stage 3. The prover and the optimizing backend both live in
+stages 2 and up, so:
+
+- **no theorem in this repository has been checked by the Rattle prover**;
+- **no runtime number here comes from an optimizing Rattle backend**.
+
+Both limits are repeated wherever they could be mistaken for results.
+
+The stage-2 run needs `cargo` and the `x86_64-unknown-linux-musl` target for
+`build_image`, which builds the host image the compiler links against. On a
+container whose `~/.cargo` was wiped, the target has to be added back:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+```

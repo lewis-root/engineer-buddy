@@ -6,8 +6,10 @@ Two questions are answered here, and they are not the same:
 2. Can the Rattle *compiler* build that port? (This page.)
 
 Status marks: **works** = checked against the compiler's library or source;
-**absent** = the library has no such API and the port must change; **unknown** =
-not yet tested against a working compiler.
+**absent** = the library has no such API and the port must change. Every row
+below is now confirmed by an actual native compile of the whole port: the crate
+built, linked and ran, so the only things that had to change are the two rows
+marked *absent* and the function-pointer row.
 
 ## Language
 
@@ -37,11 +39,14 @@ not yet tested against a working compiler.
 | `[T]::sort_unstable_by`, `[&str]::join` | works |
 | `String::from_utf8_lossy` | works |
 | `str::split_whitespace` | **absent** (only `split_ascii_whitespace`) — the port now uses the ASCII form in 2 places |
+| function-to-integer cast, `f as usize` | **absent** — the port holds a boxed `AtomicPtr<Approver>` instead (`approval.rt`, `signals.rt`) |
+| a `fn(..)` parameter in an `extern "C"` declaration | works — `signal(signum, extern "C" fn(i32))` compiles and the handler fires |
+| `AtomicPtr<T>`, `Box::into_raw`, `Box::from_raw`, `ptr::null_mut` | works |
 | `[T]::sort_by` | **absent** (only `sort_unstable_by`) — the port uses `sort_unstable_by` |
 | `std::process::Command`, `std::process::Child`, `wait` | **absent** — the library "can't start a process" |
 | `std::os::unix::*` process extensions | **absent** |
-| `fs::File` + `BufReader` over a file | unknown — `std/src/fs/file.rt` exists, the reading traits are not yet checked |
-| `env::set_var` | unknown — `env::var` and `var_os` exist; mutation is not in `env.rt` |
+| `fs::File` + `BufReader` over a file | works — `std/src/fs/file.rt`; the port reads whole files with `read_to_string` |
+| `env::set_var` | **absent** — `env::var` and `var_os` exist; mutation is not in `env.rt`, so the port never sets one |
 
 ## The one architectural consequence
 
@@ -64,7 +69,7 @@ the diff, the repo map — and that is where verification effort belongs.
 
 | Component | What could be proved | State |
 |---|---|---|
-| `policy::decide` | a denied tool never runs; a read never asks | contracts written, not yet checked by the prover |
+| `policy::decide` | a denied tool never runs; a read never asks | contracts written, not checked: stage 1 has no prover |
 | `protocol::extract_json` | on the corpus, the parsed shape matches the intent | unproved tests only |
 | `diff::apply_hunks` | applying a parsed patch to its source yields the target | unproved tests only |
 | `repomap` ranking | order is total and stable | unproved tests only |

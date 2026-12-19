@@ -8,7 +8,7 @@ implementations of it.
 | | Directory | Language | How it runs |
 |---|---|---|---|
 | **Buddy Code Original** | `original/` | JavaScript, Node 20+, zero npm dependencies | `node original/src/index.js` |
-| **Buddy Code Rattle** | `rattle/` | Rattle (Anthropic's Rust-like dependently-typed language) | `./build.sh` → `build/buddy` |
+| **Buddy Code Rattle** | `rattle/` | Rattle (Anthropic's Rust-like dependently-typed language) | `scripts/rattle-native.sh` → `build/native/buddy` |
 
 The original is the reference: it is vendored here **unmodified**, at upstream
 commit `d69162f` (`lewiseinstein15-Tech/engineer-buddy` v0.78.0), with its own
@@ -19,14 +19,17 @@ The port is a separate program that shares no code with it.
 
 The port is complete for the deterministic core — protocol parsing, the agent
 loop, the gateway router, the permission engine, the shell policy, the tool
-layer, the diff engine, the plan model, the REPL and the CLI — and it is
-**not** complete for the integrations (TLS gateways, LSP, MCP, background
-shells, browser, containers, session store, subagents). It has been type-checked
-and tested with the host Rust compiler (87 tests, all passing) and **not yet
-compiled by the Rattle compiler**: the toolchain bootstrap did not finish on
-this 4-core machine. `docs/06-verification.md` and `docs/10-limitations.md` say
-exactly what that means, and nothing here claims a property that was not
-measured or checked.
+layer, the diff engine, the plan model, the REPL and the CLI — and it is **not**
+complete for the integrations (TLS gateways, LSP, MCP, background shells,
+browser, containers, session store, subagents). It **compiles natively with the
+Rattle compiler**: `build/native/buddy` is a 2.4 MB binary produced by
+`build/stage1/bootstrap` with no `rustc` in the loop, and it passes the CLI
+surface suite (16/16) and the end-to-end agent loop against a scripted model
+(12/12). The compiler is **stage 1**, whose backend is the unoptimized baseline
+generator, so its runtime numbers are 4-14x slower than Node on pure computation
+while starting 95x faster; no theorem has been checked, because stage 1 has no
+prover. `docs/11-native-build.md`, `docs/10-limitations.md` and
+`docs/08-benchmarks.md` state exactly what was measured and what was not.
 
 ## Run the original
 
@@ -41,35 +44,37 @@ node --test                             # its own test suite
 ## Build and run the port
 
 ```bash
-# 1. The compiler (once; the slow part).
+# 1. The compiler (once; hours). See docs/11-native-build.md for the resume path.
 git clone https://github.com/anthropics/rattle /workspace/rattle-src
 cd /workspace/rattle-src/rattle && ./bootstrap.sh
 
-# 2. The agent.
+# 2. The agent, with the stage-1 bootstrap compiler.
 cd /path/to/this/repo
-RATTLE_SRC=/workspace/rattle-src/rattle ./build.sh --unproved
+scripts/rattle-native.sh            # -> build/native/buddy (about 7 min cold, 18 s warm)
 
 # 3. Talk to a plain-HTTP model.
 cp buddy.config.json .
-build/buddy doctor
-build/buddy -p "read src/json.rt and explain the parser"
+build/native/buddy doctor
+build/native/buddy -p "read rattle/src/json.rt and explain the parser"
 ```
 
-While the toolchain is unavailable, the same sources build and test under the
-host Rust compiler. This is the path every number in `docs/08-benchmarks.md`
-came from, and it is labelled as such there:
+`build.sh` is the older path: it drives `rattle build`, which needs a stage-2
+compiler (the `build` step). While such a compiler is unavailable, the same
+sources also build and test under the host Rust compiler, which is what the
+mirror column of the benchmarks measures:
 
 ```bash
-scripts/rustc-check.sh --test        # 103 passed; 0 failed
-scripts/rustc-check.sh --release     # -> /tmp/buddy-rustc-check/target/release/buddy-mirror
+scripts/rustc-check.sh --test        # 108 passed; 0 failed
+scripts/rustc-check.sh --release     # -> build/buddy-rustc
 ```
 
 ## Tests
 
 ```bash
-node tests/e2e_loop.mjs build/buddy-rustc            # 12/12: the whole loop, no network
-node tests/e2e_loop.mjs build/buddy-rustc --signals  # 14/14: plus Ctrl+C
-node tests/cli-surface.mjs build/buddy-rustc         # 16/16: CLI and safety parity
+node tests/e2e_loop.mjs build/native/buddy           # 12/12: the whole loop, Rattle binary
+node tests/e2e_loop.mjs build/native/buddy --signals # 14/14: plus Ctrl+C
+node tests/cli-surface.mjs build/native/buddy        # 16/16: CLI and safety parity
+node tests/e2e_loop.mjs build/buddy-rustc            # the same, through the rustc mirror
 node bench/live_tasks.mjs                            # 4 tasks x 2 implementations, live model
 ```
 
@@ -77,8 +82,9 @@ node bench/live_tasks.mjs                            # 4 tasks x 2 implementatio
 
 ```bash
 node bench/bench_original.mjs 2000    # the original
-build/buddy bench 2000                # the port (JSON on stdout)
-node bench/compare.mjs 2000           # both, writes docs/08-benchmarks.md
+build/native/buddy bench 2000         # the port, as Rattle builds it (JSON on stdout)
+build/buddy-rustc bench 2000          # the port through rustc -O, for comparison
+node bench/compare.mjs 2000           # all three, writes docs/08a-microbench.md
 ```
 
 `docs/08-benchmarks.md` is generated by that last command and carries its own
@@ -99,6 +105,8 @@ do and do not say.
 | `docs/08-benchmarks.md` | original vs port, generated, with the gaps named |
 | `docs/09-compatibility.md` | feature-by-feature compatibility matrix |
 | `docs/10-limitations.md` | everything missing, blocked or unproven, and the order to fix it |
+| `docs/11-native-build.md` | building the Rattle compiler here, and the exact native build chain |
+| `docs/12-rattle-compatibility.md` | what the Rattle compiler accepts, against what the port uses |
 
 ## Layout
 
@@ -110,7 +118,7 @@ do and do not say.
 │   ├── specs/Lib.antt   the contract vocabulary (empty: no contracts yet)
 │   └── proofs/Lib.antt  the default tactic
 ├── bench/               microbenchmarks for both, and the comparison report
-├── scripts/             rustc-check.sh: host-compiler type check and tests
-├── build.sh             build the port
+├── scripts/             rattle-native.sh (the Rattle build), rustc-check.sh (the mirror)
+├── build.sh             the stage-2 path: `rattle build`
 └── docs/                ten documents, including the two honest ones
 ```

@@ -19,26 +19,68 @@ every run. This page keeps the analysis and the live-model results.
 
 ## Microbenchmarks (generated)
 
-See [08a-microbench.md](08a-microbench.md) for the current table. The last
-generated run, at 200 iterations with the mirror as the only port binary
-present:
+See [08a-microbench.md](08a-microbench.md) for the current table and the method.
+The run of 2026-12-19T17:36Z had all three targets present, 2,000 iterations,
+load average 0.98:
 
-| measurement | original (Node) ms | mirror ms | ratio (mirror/node) |
-|---|---|---|---|
-| protocol parse | 9.365 | 1.417 | 0.15 |
-| policy decide | 2.850 | 0.294 | 0.10 |
-| glob match | 0.383 | 0.095 | 0.25 |
-| diff parse+apply | 2.121 | 0.164 | 0.08 |
-| edit tool (read+write) | 425.193 | 71.746 | 0.17 |
-| file write+read | 11.124 | 12.693 | 1.14 |
-| shell spawn | 8.651 | 8.415 | 0.97 |
-| startup (median) | 196.844 | 1.509 | 0.01 |
-| peak RSS (bench run) | 76,228 kB | 2,692 kB | — |
+| measurement | original (Node) ms | mirror (rustc -O) ms | native (Rattle) ms | native/node |
+|---|---|---|---|---|
+| protocol parse | 49.583 | 8.886 | 196.264 | 3.96 |
+| policy decide | 10.366 | 1.569 | 63.014 | 6.08 |
+| glob match | 1.571 | 0.577 | 21.613 | 13.76 |
+| diff parse+apply | 5.458 | 0.878 | 26.124 | 4.79 |
+| edit tool (read+write) | 3198.211 | 727.861 | 674.988 | 0.21 |
+| file write+read | 16.246 | 15.454 | 17.625 | 1.08 |
+| shell spawn | 6.230 | 6.599 | 6.738 | 1.08 |
+| startup (median) | 150.276 | 0.906 | 1.572 | 0.01 |
+| peak RSS (bench run) | 76,560 kB | 2,652 kB | 3,488 kB | — |
 
-These are mirror numbers. They say the port's algorithms and its process model
-are cheaper than the original's — a 1.5 ms startup against 197 ms is the
-compiled-versus-interpreted gap, not a Rattle achievement. No native column
-exists yet; see `docs/11-native-build.md` for where the compiler build stands.
+### What this says about Rattle
+
+The two port columns are the same sources. Their disagreement is the compiler,
+and it is large:
+
+- **Startup and memory are Rattle's wins, and they are real.** 1.6 ms to
+  `--version` against Node's 150 ms, 3.5 MB resident against 76 MB. A CLI that
+  starts in milliseconds is a different product from one that starts in a
+  sixth of a second; this is the compiled-binary effect, and it does not depend
+  on which compiler produced the binary.
+- **Pure computation is 4x to 14x slower than Node, and 5x to 23x slower than
+  the same code through `rustc -O`.** Protocol parsing (196 ms vs 8.9 ms),
+  policy decisions (63 ms vs 1.6 ms), glob matching (21.6 ms vs 0.6 ms), diff
+  application (26 ms vs 0.9 ms) all land in the same place. This is not a
+  property of the source: it is the stage-1 **baseline** generator, which the
+  compiler's own usage text describes as "for bootstrapping and testing the
+  compiler". It does not inline, does not keep values in registers, and emits
+  a call for every bounds check.
+- **I/O-bound work is at parity or better.** The edit tool is *faster* than
+  Node (675 ms vs 3,198 ms) because the port does not re-hash the file on every
+  edit; file write+read and shell spawn are within 8%, which is noise on a busy
+  host. For a coding agent, most wall time is model latency, then file I/O;
+  compute is the smallest term.
+- **Compilation speed is the number that did not go Rattle's way.** Same
+  sources, same machine:
+
+  | target | clean build | rebuild after one source change |
+  |---|---|---|
+  | original | none (interpreted) | none |
+  | mirror | 2.8 s (`cargo build --release`) | 2.4 s |
+  | native | 6 m 51 s | 18 s (library objects cached) |
+
+  The 6 m 51 s is 3 m 58 s of library interfaces plus 2 m 35 s of library
+  objects plus 18 s for the program; the compiler itself took about 4 hours to
+  bootstrap first. A 10x compilation claim cannot be tested against stage 1,
+  which is the deliberately slow reference compiler; the optimizing stages
+  (2 and up) are the ones a claim would be about, and they are not built here
+  (see `docs/11-native-build.md` §4).
+
+### Reading the ratio column honestly
+
+A ratio below 1 means the port is faster than the original. The native column
+is below 1 on exactly one row, the edit tool, and that row is dominated by file
+I/O. Anyone reading only this table would conclude that Rattle, as built here,
+makes Buddy Code slower at computation and much faster at starting. That is the
+finding, and it is not softened anywhere in this repository.
 
 ## End-to-end coding tasks (live model)
 

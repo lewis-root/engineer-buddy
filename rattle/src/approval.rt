@@ -11,33 +11,43 @@
 
 #![dialect(Rust)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
-static APPROVER: AtomicUsize = AtomicUsize::new(0);
+type Approver = fn(&str, &str) -> bool;
+
+// Rattle has no function-to-integer cast, so the hook is a boxed function
+// pointer whose address the static holds. The box is leaked on purpose: an
+// installed approver outlives every call that asks it.
+static APPROVER: AtomicPtr<Approver> = AtomicPtr::new(std::ptr::null_mut());
 
 /// Install the approver. `tool` and `args` are the call about to run.
-pub fn set(approver: fn(&str, &str) -> bool) {
-    APPROVER.store(approver as usize, Ordering::SeqCst);
+pub fn set(approver: Approver) {
+    let boxed = Box::into_raw(Box::new(approver));
+    let old = APPROVER.swap(boxed, Ordering::SeqCst);
+    if !old.is_null() {
+        drop(unsafe { Box::from_raw(old) });
+    }
 }
 
 pub fn installed() -> bool {
-    APPROVER.load(Ordering::SeqCst) != 0
+    !APPROVER.load(Ordering::SeqCst).is_null()
 }
 
 /// Ask the installed approver, or refuse when there is none.
 pub fn ask(tool: &str, args: &str) -> bool {
     let raw = APPROVER.load(Ordering::SeqCst);
-    if raw == 0 {
+    if raw.is_null() {
         return false;
     }
-    // The pointer was stored from a `fn(&str, &str) -> bool`, and statics keep
-    // it alive for the whole process, so the cast is sound.
-    let approver: fn(&str, &str) -> bool = unsafe { std::mem::transmute(raw) };
+    let approver: &Approver = unsafe { &*raw };
     approver(tool, args)
 }
 
 pub fn clear() {
-    APPROVER.store(0, Ordering::SeqCst);
+    let old = APPROVER.swap(std::ptr::null_mut(), Ordering::SeqCst);
+    if !old.is_null() {
+        drop(unsafe { Box::from_raw(old) });
+    }
 }
 
 #[cfg(test)]

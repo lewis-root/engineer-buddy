@@ -17,7 +17,9 @@ const SIGINT: i32 = 2;
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
-    fn signal(signum: i32, handler: usize) -> usize;
+    // Rattle has no function-to-integer cast, so the handler parameter is typed
+    // as the function pointer it is, and `signal` gets the address from the ABI.
+    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
 }
 
 extern "C" fn on_interrupt(_signum: i32) {
@@ -27,7 +29,7 @@ extern "C" fn on_interrupt(_signum: i32) {
 /// Route SIGINT to the flag. Safe to call more than once.
 pub fn install() {
     unsafe {
-        signal(SIGINT, on_interrupt as usize);
+        signal(SIGINT, on_interrupt);
     }
 }
 
