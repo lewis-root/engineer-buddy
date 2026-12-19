@@ -6,8 +6,9 @@
 # still running. It proves nothing about the Rattle compiler: the host standard
 # library is a superset, so a clean check here is necessary, never sufficient.
 #
-#   scripts/rustc-check.sh          cargo check --tests
-#   scripts/rustc-check.sh --test   cargo test
+#   scripts/rustc-check.sh            cargo check --tests
+#   scripts/rustc-check.sh --test     cargo test
+#   scripts/rustc-check.sh --release  cargo build --release, copied to build/buddy-rustc
 #
 # Environment: RUSTUP_TOOLCHAIN (defaults to the toolchain antt pins).
 
@@ -19,6 +20,7 @@ MODE="check"
 for arg in "$@"; do
   case "$arg" in
     --test) MODE="test" ;;
+    --release) MODE="release" ;;
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -58,8 +60,13 @@ for name in sorted(os.listdir(src)):
 PY
 
 cd "$MIRROR"
-if [ "$MODE" = "test" ]; then
-  cargo test 2>&1 | tail -20
-else
-  cargo check --tests 2>&1 | tail -20
-fi
+case "$MODE" in
+  test) cargo test 2>&1 | tail -20 ;;
+  release)
+    cargo build --release 2>&1 | tail -3
+    mkdir -p "$HERE/build"
+    cp "$MIRROR/target/release/buddy-mirror" "$HERE/build/buddy-rustc"
+    echo "wrote $HERE/build/buddy-rustc"
+    ;;
+  *) cargo check --tests 2>&1 | tail -20 ;;
+esac

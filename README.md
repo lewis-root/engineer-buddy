@@ -56,10 +56,21 @@ build/buddy -p "read src/json.rt and explain the parser"
 ```
 
 While the toolchain is unavailable, the same sources build and test under the
-host Rust compiler:
+host Rust compiler. This is the path every number in `docs/08-benchmarks.md`
+came from, and it is labelled as such there:
 
 ```bash
-scripts/rustc-check.sh --test        # 87 passed; 0 failed
+scripts/rustc-check.sh --test        # 103 passed; 0 failed
+scripts/rustc-check.sh --release     # -> /tmp/buddy-rustc-check/target/release/buddy-mirror
+```
+
+## Tests
+
+```bash
+node tests/e2e_loop.mjs build/buddy-rustc            # 12/12: the whole loop, no network
+node tests/e2e_loop.mjs build/buddy-rustc --signals  # 14/14: plus Ctrl+C
+node tests/cli-surface.mjs build/buddy-rustc         # 16/16: CLI and safety parity
+node bench/live_tasks.mjs                            # 4 tasks x 2 implementations, live model
 ```
 
 ## Benchmarks
