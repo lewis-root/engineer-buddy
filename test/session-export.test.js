@@ -65,3 +65,24 @@ test('loadSession: skips corrupt lines instead of crashing', async () => {
   assert.equal(sess.pairs.length, 1);
   assert.equal(sess.pairs[0].buddy, 'still works');
 });
+
+test('shareGist: secret gist, token in header, no token means a clear error', async () => {
+  const { shareGist } = await import('../src/session.js');
+  let seen = null;
+  const ok = await shareGist('<html>hi</html>', {
+    token: 'ghp_test',
+    description: 'demo',
+    fetchImpl: async (url, opts) => {
+      seen = { url, opts };
+      return { ok: true, status: 201, text: async () => JSON.stringify({ html_url: 'https://gist.github.com/x/1', id: '1' }) };
+    },
+  });
+  assert.equal(ok.url, 'https://gist.github.com/x/1');
+  assert.equal(seen.url, 'https://api.github.com/gists');
+  assert.match(seen.opts.headers.authorization, /^Bearer /);
+  const body = JSON.parse(seen.opts.body);
+  assert.equal(body.public, false);
+  assert.equal(body.files['buddy-session.html'].content, '<html>hi</html>');
+  const noToken = await shareGist('<html>hi</html>', { token: '' });
+  assert.match(noToken.error, /GITHUB_TOKEN is not set/);
+});

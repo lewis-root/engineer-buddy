@@ -39,3 +39,24 @@ test('/diff: git failure surfaces the reason', () => {
   assert.match(out, /git failed/);
   assert.match(out, /bad object HEAD/);
 });
+
+test('/diff: session scope is labeled and untouched sessions are quiet', () => {
+  const scoped = formatDiffReport({ status: ' M src/a.js', stat: '1 file changed', diff: '+x', scopeLabel: '1 session file', touched: 1 });
+  assert.match(scoped, /1 session file/);
+  const none = formatDiffReport({ status: '', stat: '', diff: '', touched: 2 });
+  assert.match(none, /no diff in the 2 files/);
+});
+
+test('/diff: LocalScope remembers agent-touched files', async () => {
+  const { LocalScope } = await import('../src/tools/local.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'diff-touch-'));
+  fs.mkdirSync(path.join(root, '.git'));
+  const scope = new LocalScope(root);
+  scope.write('a.txt', 'one');
+  scope.write('b.txt', 'two');
+  assert.deepEqual(scope.touchedFiles(), ['a.txt', 'b.txt']);
+  fs.rmSync(root, { recursive: true, force: true });
+});

@@ -10,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { BuddyError, truncate, baseSpawnEnv } from '../util.js';
 import { LocalRepo } from './repo.js';
 import { isAgentDeniedPath, validateHarnessProposal, applyHarnessProposal, loadHarness } from '../harness/scaffold.js';
@@ -19,7 +20,7 @@ import { addProjectDir, removeProjectDir, aliasFor, pickAlias, MAX_EXTRA_ROOTS }
 import { createSymbolIndexProvider, searchDefs, formatDef, findRefsIn } from '../agent/symbols.js';
 import { buildGitTool } from './gittool.js';
 import { buildGitWriteTool } from './gitwrite.js';
-import { createLspHub, lspExtFor, formatDiagnostics } from '../agent/lsp.js';
+import { createLspHub, lspExtFor, formatDiagnostics, sanitizeLspText } from '../agent/lsp.js';
 import { snapshotPaths } from '../agent/checkpoints.js';
 import { getChatSetting } from '../settings.js';
 import { createPerfTool } from './perf.js';
@@ -256,6 +257,51 @@ export function isSecretPath(rel) {
     .some((seg) => /^(\.env(\..*)?)$|\.pem$|\.key$|\.p12$|^secrets\.|credentials/i.test(seg));
 }
 
+/** Flatten an LSP WorkspaceEdit into [{uri, edits}]. Pure; resource ops are
+ *  ignored (rename must not create/delete files behind the user's back). */
+export function flattenWorkspaceEdit(edit) {
+  const out = [];
+  if (edit && typeof edit === 'object' && edit.changes && typeof edit.changes === 'object') {
+    for (const [uri, edits] of Object.entries(edit.changes)) {
+      if (Array.isArray(edits) && edits.length) out.push({ uri, edits });
+    }
+  }
+  if (Array.isArray(edit?.documentChanges)) {
+    for (const change of edit.documentChanges) {
+      const uri = change?.textDocument?.uri;
+      if (uri && Array.isArray(change.edits) && change.edits.length) out.push({ uri, edits: change.edits });
+    }
+  }
+  return out;
+}
+
+/** Apply LSP TextEdits to one file. Positions are 0-based line + UTF-16
+ *  character (JavaScript strings use the same units). Pure; invalid ranges
+ *  are skipped rather than corrupting the file. */
+export function applyTextEdits(content, edits = []) {
+  const text = String(content ?? '');
+  const lines = text.split('\n');
+  const offsetAt = (pos) => {
+    const line = Math.max(0, Math.min(Number(pos?.line) || 0, lines.length - 1));
+    let offset = 0;
+    for (let i = 0; i < line; i++) offset += lines[i].length + 1;
+    const ch = Math.max(0, Math.min(Number(pos?.character) || 0, lines[line].length));
+    return offset + ch;
+  };
+  const normalized = [];
+  for (const e of edits) {
+    if (!e?.range?.start || !e?.range?.end) continue;
+    const start = offsetAt(e.range.start);
+    const end = offsetAt(e.range.end);
+    if (end < start) continue;
+    normalized.push({ start, end, text: String(e.newText ?? '') });
+  }
+  normalized.sort((a, b) => b.start - a.start || b.end - a.end);
+  let out = text;
+  for (const e of normalized) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
+}
+
 export class LocalScope {
   constructor(root = process.cwd(), extraRoots = []) {
     this.repo = new LocalRepo(root);
@@ -279,6 +325,9 @@ export class LocalScope {
     // modified since read" protection (kills blind re-edits after bash mangled
     // the file, or after a half-applied multi-step edit).
     this._fresh = new Map();
+    // Files the agent mutated this session (for /diff session). Main root only;
+    // extra roots have their own repos and are out of /diff's scope.
+    this.touched = new Set();
   }
 
   /** Register one extra root under an alias (lowercase [a-z0-9_-], ≤24 chars).
@@ -495,10 +544,16 @@ export class LocalScope {
   _snap(rel, tool) {
     try {
       if (this._rootFor(rel).repo !== this.repo) return;
+      this.touched.add(rel);
       snapshotPaths(this.root, [rel], { tool });
     } catch {
       /* best effort */
     }
+  }
+
+  /** Main-root files the agent wrote, replaced or appended this session. */
+  touchedFiles() {
+    return [...this.touched].sort();
   }
 
   /** Overwrite or create a file (agent-scoped, policy-checked). */
@@ -714,6 +769,23 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
     : (rel) => {
         try { return Promise.resolve(rel ? autoFormatFile(rel) : ''); } catch { return Promise.resolve(''); }
       };
+  // Opt-in before-apply type gate (v0.78.0): chat.typeCheckEdits true asks
+  // the language server about the PROPOSED text and refuses a full write that
+  // introduces a new severity-1 error. Best effort by design — no server means
+  // no gate, never a blocked edit.
+  let typeCheckEdits = false;
+  try { typeCheckEdits = getChatSetting(scope.root, 'typeCheckEdits', false) === true; } catch { /* settings unreadable */ }
+  const typeCheckContent = async (rel, next) => {
+    if (!typeCheckEdits || !lsp?.extFor(rel)) return '';
+    try {
+      const items = await lsp.diagnosticsForContent(String(rel), String(next), { waitMs: 900 });
+      const errors = (items || []).filter((d) => d?.severity === 1);
+      if (!errors.length) return '';
+      return `ERROR: type-check refused the write — the proposed ${rel} has ${errors.length} error${errors.length === 1 ? '' : 's'}:\n${formatDiagnostics(errors, String(rel), { maxItems: 5 })}\nFix the proposed content or set chat.typeCheckEdits false.`;
+    } catch {
+      return '';
+    }
+  };
   // The lsp_* tools are REGISTERED ONLY WHEN THE HUB EXISTS (v0.62.0):
   // chat.lsp: false removes them from the registry entirely — a removed
   // tool can never be called, so the model is never teased with a door
@@ -794,6 +866,87 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
           const res = await hub.references(lspRel(args?.root, ps), Number(line) - 1, Math.max(Number(column) - 1, 0), { includeDecl: false });
           if (!res?.length) return '(no references found by the language server)';
           return `${res.length} reference${res.length === 1 ? '' : 's'}:\n${res.slice(0, 40).map((l) => `${(l.uri || '').replace('file://', '')}:${(l.range?.start?.line ?? 0) + 1}:${(l.range?.start?.character ?? 0) + 1}`).join('\n')}${res.length > 40 ? `\n… +${res.length - 40} more` : ''}`;
+        } catch (e) {
+          return `ERROR: ${e?.message || e}`;
+        }
+      },
+    },
+    {
+      name: 'lsp_complete',
+      description: 'Compiler-grade completions at a position via the language server. Returns labels with kind/detail, capped. Position is 1-based line/column.',
+      args: '{"path":"src/app.js","line":12,"column":20,"root":"other"}',
+      render: (a) => `lsp_complete ${a?.path}:${a?.line}${a?.root ? ` @${a.root}` : ''}`,
+      run: async (args = {}) => {
+        let p, line, column = 1;
+        try { p = args?.path; line = args?.line; column = args?.column ?? 1; } catch { return 'ERROR: unreadable args — path/line/column must be plain values'; }
+        if (!p || line == null) return 'ERROR: path and line required';
+        let ps;
+        try { ps = String(p); } catch { return 'ERROR: unreadable path — must be a plain string'; }
+        let hub;
+        try { hub = lspFor(args?.root); } catch (e) { return `ERROR: ${e.message}`; }
+        if (!hub) return 'ERROR: LSP disabled (chat.lsp: false)';
+        if (!hub.extFor(ps)) return `ERROR: no language server support for ${ps} (add one via chat.lsp.servers)`;
+        try {
+          const res = await hub.completion(lspRel(args?.root, ps), Number(line) - 1, Math.max(Number(column) - 1, 0));
+          const items = Array.isArray(res) ? res : res?.items || [];
+          if (!items.length) return `(no completions at ${p}:${line}:${column})`;
+          const kinds = ['', 'text', 'method', 'function', 'constructor', 'field', 'variable', 'class', 'interface', 'module', 'property', 'unit', 'value', 'enum', 'keyword', 'snippet', 'color', 'file', 'reference', 'folder', 'enumMember', 'constant', 'struct', 'event', 'operator', 'typeParameter'];
+          const rows = items.slice(0, 30).map((it) => {
+            const label = truncate(sanitizeLspText(String(it?.label || '')), 80);
+            const kind = kinds[Number(it?.kind)] || '';
+            const detail = it?.detail ? ` — ${truncate(sanitizeLspText(String(it.detail)), 100)}` : '';
+            return `  ${label}${kind ? ` (${kind})` : ''}${detail}`;
+          });
+          return `${items.length} completion${items.length === 1 ? '' : 's'} at ${p}:${line}:${column}:\n${rows.join('\n')}${items.length > 30 ? `\n  … +${items.length - 30} more` : ''}`;
+        } catch (e) {
+          return `ERROR: ${e?.message || e}`;
+        }
+      },
+    },
+    {
+      name: 'lsp_rename',
+      description: 'Compiler-grade rename via the language server. Default is a PREVIEW of the workspace edit; set "apply":true to write it through the normal checkpointed file writer. Position is 1-based line/column.',
+      args: '{"path":"src/app.js","line":12,"column":20,"new_name":"newName","apply":false,"root":"other"}',
+      riskyWhen: (a) => a?.apply === true,
+      render: (a) => `lsp_rename ${a?.path}:${a?.line} → ${a?.new_name}${a?.apply ? ' (apply)' : ' (preview)'}`,
+      run: async (args = {}) => {
+        let p, line, column = 1, newName;
+        try { p = args?.path; line = args?.line; column = args?.column ?? 1; newName = args?.new_name; } catch { return 'ERROR: unreadable args — path/line/column/new_name must be plain values'; }
+        if (!p || line == null || !newName) return 'ERROR: path, line and new_name required';
+        let ps;
+        let nn;
+        try { ps = String(p); nn = String(newName); } catch { return 'ERROR: unreadable path/name — must be plain strings'; }
+        if (!/^[A-Za-z_$][\w$]*$/.test(nn)) return `ERROR: new_name "${truncate(nn, 40)}" is not a plain identifier`;
+        let hub;
+        try { hub = lspFor(args?.root); } catch (e) { return `ERROR: ${e.message}`; }
+        if (!hub) return 'ERROR: LSP disabled (chat.lsp: false)';
+        if (!hub.extFor(ps)) return `ERROR: no language server support for ${ps} (add one via chat.lsp.servers)`;
+        try {
+          const edit = await hub.rename(lspRel(args?.root, ps), Number(line) - 1, Math.max(Number(column) - 1, 0), nn);
+          const files = flattenWorkspaceEdit(edit);
+          if (!files.length) return `(language server found no rename edits at ${p}:${line})`;
+          const count = files.reduce((n, f) => n + f.edits.length, 0);
+          const preview = files.map((f) => {
+            const rel = (() => { try { return path.relative(scope.root, fileURLToPath(f.uri)); } catch { return f.uri; } })();
+            return `  ${rel}: ${f.edits.length} edit${f.edits.length === 1 ? '' : 's'}`;
+          }).join('\n');
+          if (args?.apply !== true) return `rename "${nn}" — ${count} edit${count === 1 ? '' : 's'} in ${files.length} file${files.length === 1 ? '' : 's'} (preview; set "apply":true to write):\n${preview}`;
+          let written = 0;
+          const notes = [];
+          for (const f of files) {
+            let abs;
+            try { abs = fileURLToPath(f.uri); } catch { notes.push(`skipped non-file URI ${truncate(String(f.uri), 80)}`); continue; }
+            const rel = path.relative(scope.root, abs);
+            if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) { notes.push(`skipped outside main root: ${truncate(abs, 80)}`); continue; }
+            const read = scope.read(rel, 5_000_000);
+            if (read?.truncated) { notes.push(`skipped ${rel}: larger than the 5MB rename cap`); continue; }
+            const before = read?.content ?? '';
+            const after = applyTextEdits(before, f.edits);
+            if (after !== before) { scope.write(rel, after); written += 1; }
+            const note = await postEditNotes(rel);
+            if (note) notes.push(note.trim());
+          }
+          return `renamed to "${nn}" — ${written} file${written === 1 ? '' : 's'} written${notes.length ? `\n${notes.join('\n')}` : ''}`;
         } catch (e) {
           return `ERROR: ${e?.message || e}`;
         }
@@ -1037,6 +1190,8 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
       preview: (a) => previewWrite(scope, a?.path, a?.content),
       run: async ({ path: p, content }) => {
         if (typeof content !== 'string' || !content.trim()) return 'ERROR: content required';
+        const gate = await typeCheckContent(p, content);
+        if (gate) return gate;
         const r = scope.write(p, content);
         const diag = await postEditNotes(r.path);
         return `OK ${r.op} ${r.path} (${r.bytes} bytes)${diag}`;

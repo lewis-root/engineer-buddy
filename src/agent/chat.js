@@ -201,7 +201,7 @@ export function createChat({
   // Real token accounting (P1): gateway-reported usage when the API provides
   // it, chars ÷ 4 estimate when it doesn't — and /cost says which. Compaction
   // calls count too: they are real brain calls with real prompt sizes.
-  const usage = { calls: 0, charsIn: 0, charsOut: 0, tokIn: 0, tokOut: 0, reportedCalls: 0, estimatedCalls: 0, byGateway: {} };
+  const usage = { calls: 0, charsIn: 0, charsOut: 0, tokIn: 0, tokOut: 0, reportedCalls: 0, estimatedCalls: 0, reportedCharsIn: 0, reportedTokIn: 0, byGateway: {} };
   function recordUsage(out, charsIn, charsOut) {
     usage.calls += 1;
     usage.charsIn += charsIn;
@@ -212,11 +212,12 @@ export function createChat({
     const tokOut = reported ? u.completionTokens : estimateTokens(charsOut);
     usage.tokIn += tokIn;
     usage.tokOut += tokOut;
-    if (reported) usage.reportedCalls += 1;
+    if (reported) { usage.reportedCalls += 1; usage.reportedCharsIn += charsIn; usage.reportedTokIn += tokIn; }
     else usage.estimatedCalls += 1;
     const gw = out?.gateway || 'unknown';
-    const g = (usage.byGateway[gw] = usage.byGateway[gw] || { calls: 0, charsOut: 0, tokIn: 0, tokOut: 0, reportedCalls: 0 });
+    const g = (usage.byGateway[gw] = usage.byGateway[gw] || { calls: 0, charsIn: 0, charsOut: 0, tokIn: 0, tokOut: 0, reportedCalls: 0 });
     g.calls += 1;
+    g.charsIn += charsIn;
     g.charsOut += charsOut;
     g.tokIn += tokIn;
     g.tokOut += tokOut;
@@ -991,7 +992,15 @@ export function createChat({
     const map = typeof repoMap === 'function' ? repoMap() : repoMap || '';
     const repoMapLen = String(map || '').length;
     const system = buildSystemPrompt({ harness, tools, skills, planMode: plan, repoMap: map, environment: environmentText }).length;
+    const windows = {};
+    for (const gw of router?.order || []) {
+      const lim = router?.gateways?.get?.(gw)?.ctxLimit;
+      if (lim) windows[gw] = lim;
+    }
     return {
+      tokensPerChar: usage.reportedCharsIn > 0 ? usage.reportedTokIn / usage.reportedCharsIn : null,
+      measuredCalls: usage.reportedCalls,
+      windows,
       parts: {
         systemprompt,
         memory,

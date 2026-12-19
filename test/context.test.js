@@ -84,3 +84,18 @@ test('context: the bar renders sections, percentages and a busy bar', () => {
 test('context: /context is registered in the palette', () => {
   assert.ok(SLASH_COMMANDS.includes('context'));
 });
+
+test('context: measured token ratio and gateway windows are shown when reported', () => {
+  const out = renderContextBar({
+    parts: { systemprompt: 4000 },
+    system: 4000,
+    conversation: 8000,
+    budget: 48000,
+    turns: 2,
+    planMode: false,
+    tokensPerChar: 0.3,
+    windows: { kilo: 128000 },
+  });
+  assert.match(out, /measured/);
+  assert.match(out, /gateway windows: kilo ~128k/);
+});

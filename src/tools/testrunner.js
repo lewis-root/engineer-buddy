@@ -225,11 +225,83 @@ export function parseCoverageTable(stdout) {
 
 /** The coverage verdict the model sees: totals + the least-covered files first. */
 export function formatCoverageReport(coverage, { maxFiles = 8 } = {}) {
-  if (!coverage?.files?.length) return 'COVERAGE: the run produced no coverage table (are there any test files at all?).';
+  if (!coverage?.files?.length) {
+    if (coverage?.all) {
+      return `COVERAGE (${coverage.kind || 'all files'}): lines ${coverage.all.line}%${coverage.all.branch ? ` · branch ${coverage.all.branch}%` : ''}${coverage.all.funcs ? ` · funcs ${coverage.all.funcs}%` : ''}\n${coverage.note || 'No per-file table from this runner.'}`;
+    }
+    return 'COVERAGE: the run produced no coverage table (are there any test files at all?).';
+  }
   const total = coverage.all ? `COVERAGE (all files): lines ${coverage.all.line}% · branch ${coverage.all.branch}% · funcs ${coverage.all.funcs}%` : 'COVERAGE (totals unavailable in this node version):';
   const worst = [...coverage.files].sort((a, b) => a.line - b.line).slice(0, maxFiles);
   const lines = worst.map((f) => `  ${f.file} — lines ${f.line}%${f.uncovered ? ` (uncovered: ${f.uncovered})` : ''}`);
   return `${total}\nleast-covered files:\n${lines.join('\n')}${coverage.files.length > maxFiles ? `\n  … +${coverage.files.length - maxFiles} more` : ''}\nWrite tests for the top gaps, then rerun with {"coverage":true}.`;
+}
+
+/** Pick the best coverage runner available in this project. Pure over the
+ *  filesystem: local c8/nyc beat node's built-in; pytest-cov and go -cover
+ *  need no extra dependency beyond the project's own tooling. */
+export function detectCoverageRunner(runner, root) {
+  if (!runner) return null;
+  if (runner.kind === 'node') {
+    for (const [bin, kind] of process.platform === 'win32' ? [] : [['c8', 'c8'], ['nyc', 'nyc']]) {
+      const cmd = path.join(root, 'node_modules', '.bin', bin);
+      if (fs.existsSync(cmd)) {
+        return { kind, cmd, args: ['node', '--test', '--test-concurrency=4'] };
+      }
+    }
+    return { kind: 'node', cmd: 'node', args: ['--test', '--test-concurrency=4', '--experimental-test-coverage'] };
+  }
+  if (runner.kind === 'pytest') return { kind: 'pytest-cov', cmd: 'pytest', args: ['-q', '--cov', '--cov-report=term-missing'] };
+  if (runner.kind === 'go') return { kind: 'go-cover', cmd: 'go', args: ['test', '-cover', './...'] };
+  return null;
+}
+
+/** Parse c8/nyc (istanbul) text tables. */
+export function parseIstanbulCoverage(stdout) {
+  const text = String(stdout || '').replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
+  let all = null;
+  const files = [];
+  for (const raw of text.split('\n')) {
+    if (!raw.includes('|')) continue;
+    const cells = raw.split('|').map((c) => c.trim());
+    if (cells.length < 4) continue;
+    const name = cells[0].replace(/^\.\//, '');
+    if (!name || /^file$/i.test(name)) continue;
+    const nums = cells.slice(1, 5).map((c) => Number.parseFloat(c.replace('%', '')));
+    if (nums.length < 3 || nums.some((n) => !Number.isFinite(n))) continue;
+    const row = { file: name, line: nums[3] ?? nums[2], branch: nums[1] ?? 0, funcs: nums[2] ?? 0, uncovered: cells[5] || '' };
+    if (/^all files$/i.test(name)) all = { line: row.line, branch: row.branch, funcs: row.funcs };
+    else files.push(row);
+  }
+  return { all, files };
+}
+
+/** Parse pytest-cov's term-missing table and go test -cover's summary. */
+export function parsePytestCoverage(stdout) {
+  const text = String(stdout || '').replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
+  let all = null;
+  const files = [];
+  for (const raw of text.split('\n')) {
+    const m = /^(\S.*?)\s+(\d+)\s+(\d+)\s+(\d+)%\s*(.*)$/.exec(raw.trim());
+    if (!m) continue;
+    const row = { file: m[1].trim(), line: Number(m[4]), branch: 0, funcs: 0, uncovered: m[5].trim() };
+    if (/^TOTAL$/i.test(row.file)) all = { line: row.line, branch: 0, funcs: 0 };
+    else files.push(row);
+  }
+  return { all, files };
+}
+
+export function parseGoCoverage(stdout) {
+  const m = /coverage:\s*([\d.]+)% of statements/.exec(String(stdout || ''));
+  return { all: m ? { line: Number(m[1]), branch: 0, funcs: 0 } : null, files: [] };
+}
+
+export function parseCoverageOutput(kind, stdout) {
+  if (kind === 'node') return parseCoverageTable(stdout);
+  if (kind === 'c8' || kind === 'nyc') return parseIstanbulCoverage(stdout);
+  if (kind === 'pytest-cov') return parsePytestCoverage(stdout);
+  if (kind === 'go-cover') return parseGoCoverage(stdout);
+  return { all: null, files: [] };
 }
 
 /** Create the `test` tool. Failure memory lives in the closure (per session). */
@@ -264,16 +336,22 @@ export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEO
       if (!runner) {
         return 'ERROR: no test runner detected (no test/ dir with *.test.js, no package.json test script, no pytest/go markers).';
       }
-      // Coverage (v0.23.0): zero-dep via node's built-in --experimental-test-coverage.
+      // Coverage (v0.23.0, external runners v0.78.0): local c8/nyc when the
+      // project has them, node's built-in otherwise, pytest-cov and go -cover.
       if (coverage) {
-        if (runner.kind !== 'node') {
-          return `ERROR: zero-dep coverage supports the node runner today (detected: ${runner.kind}). For python/go, ask me to run pytest --cov / go test -cover via bash instead.`;
-        }
+        const covRunner = detectCoverageRunner(runner, runRoot);
+        if (!covRunner) return `ERROR: no coverage runner for ${runner.kind} — run it via bash if the project has a custom setup.`;
         const childEnvC = { ...process.env };
         delete childEnvC.NODE_TEST_CONTEXT;
-        const r = spawnRunner(runner.cmd, ['--test', '--test-concurrency=4', '--experimental-test-coverage'], { cwd: runRoot, timeoutMs, env: childEnvC, sandbox });
+        const r = spawnRunner(covRunner.cmd, covRunner.args, { cwd: runRoot, timeoutMs, env: childEnvC, sandbox });
         const out = `${r.stdout || ''}\n${r.stderr || ''}`;
-        const cov = parseCoverageTable(out);
+        if (covRunner.kind === 'pytest-cov' && /unrecognized arguments:\s*--cov|no such option:\s*--cov/i.test(out)) {
+          return 'ERROR: pytest-cov is not installed — install it (pip install pytest-cov) or run coverage via bash.';
+        }
+        const cov = parseCoverageOutput(covRunner.kind, out);
+        cov.kind = covRunner.kind;
+        if (covRunner.kind === 'go-cover') cov.note = 'go test -cover reports one package total; use `go test -coverprofile` for per-file detail.';
+        if (covRunner.kind === 'c8' || covRunner.kind === 'nyc') cov.note = `${covRunner.kind} table parsed from the project's local coverage binary.`;
         return formatCoverageReport(cov);
       }
       const { file, name } = parseTarget(target);

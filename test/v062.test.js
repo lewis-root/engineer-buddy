@@ -241,12 +241,12 @@ function toolNames(root, opts = {}) {
 
 test('buildLocalTools: default (no config) carries all three lsp_* tools', () => {
   const names = toolNames(mkRoot());
-  for (const n of ['lsp_diagnostics', 'lsp_goto_def', 'lsp_refs']) assert.ok(names.has(n), n);
+  for (const n of ['lsp_diagnostics', 'lsp_goto_def', 'lsp_refs', 'lsp_complete', 'lsp_rename']) assert.ok(names.has(n), n);
 });
 
 test('THE KNOB WORKS: chat.lsp:false equivalent removes every lsp_* tool', () => {
   const names = toolNames(mkRoot(), { lspEnabled: false });
-  for (const n of ['lsp_diagnostics', 'lsp_goto_def', 'lsp_refs']) assert.ok(!names.has(n), `${n} must be absent`);
+  for (const n of ['lsp_diagnostics', 'lsp_goto_def', 'lsp_refs', 'lsp_complete', 'lsp_rename']) assert.ok(!names.has(n), `${n} must be absent`);
   // the rest of the kit is untouched
   assert.ok(names.has('fs_write'));
   assert.ok(names.has('bash'));

@@ -293,6 +293,41 @@ export function writeHtmlExport(root, file, opts = {}) {
   return out;
 }
 
+/** /share gist — upload the HTML transcript as a secret GitHub gist.
+ *  Optional by design: no token means a clear error, never a silent network
+ *  call. The token stays in the request header and never appears in output. */
+export async function shareGist(html, { token = process.env.GITHUB_TOKEN, description = '', filename = 'buddy-session.html', fetchImpl = globalThis.fetch } = {}) {
+  if (typeof token !== 'string' || !token.trim()) {
+    return { error: 'GITHUB_TOKEN is not set — /share wrote the local HTML file; export a token to upload a secret gist' };
+  }
+  const name = String(filename || 'buddy-session.html').replace(/[^\w.-]+/g, '-').slice(0, 80) || 'buddy-session.html';
+  const body = {
+    description: String(description || 'Engineer Buddy session').slice(0, 200),
+    public: false,
+    files: { [name]: { content: String(html || '').slice(0, 1_000_000) } },
+  };
+  try {
+    const res = await fetchImpl('https://api.github.com/gists', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token.trim()}`,
+        accept: 'application/vnd.github+json',
+        'content-type': 'application/json',
+        'user-agent': 'engineer-buddy',
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (!res.ok) return { error: `GitHub gist upload failed (HTTP ${res.status})${text ? `: ${text.slice(0, 160)}` : ''}` };
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* fall through */ }
+    if (!data?.html_url) return { error: 'GitHub accepted the gist but returned no URL' };
+    return { url: data.html_url, id: data.id || null };
+  } catch (e) {
+    return { error: `gist upload failed: ${e?.message || e}` };
+  }
+}
+
 /** /fork — copy a session file to a new name; returns the new path. */
 export function forkSession(root, file, name = '') {
   const dir = sessionsDir(root);

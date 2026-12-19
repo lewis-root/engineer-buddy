@@ -78,6 +78,44 @@ export function completeMention(root, prefix = '', { limit = 8, maxFiles = 4000 
 // modality with its own caps (size 5MB, ≤2 per task, ZERO text-budget cost:
 // base64 never enters the transcript, only a one-line placeholder does).
 const IMAGE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+
+/** Read just the dimensions from a PNG/GIF/JPEG/WebP header. Pure over bytes;
+ *  returns null for an unsupported or truncated image. */
+export function imageDimensions(buf) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
+  if (b.length >= 24 && b.toString('ascii', 1, 4) === 'PNG') {
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  }
+  if (b.length >= 10 && b.toString('ascii', 0, 3) === 'GIF') {
+    return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
+  }
+  if (b.length >= 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+    const kind = b.toString('ascii', 12, 16);
+    if (kind === 'VP8X' && b.length >= 30) {
+      return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+    }
+    if (kind === 'VP8L' && b.length >= 25) {
+      const bits = b.readUInt32LE(21);
+      return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+    }
+  }
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marker = b[i + 1];
+      if (marker === 0xd8 || marker === 0xd9) { i += 2; continue; }
+      const len = b.readUInt16BE(i + 2);
+      if (len < 2) break;
+      if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+        return { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+      }
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
 export function isImagePath(rel) {
   return Boolean(IMAGE_MIME[String(rel).split('.').pop().toLowerCase()]);
 }
@@ -147,7 +185,8 @@ export function expandMentions(input, opts = {}) {
     if (a.kind === 'dir') {
       lines.push(`@${a.path}/ (directory, ${a.entries} entries):`, a.listing);
     } else if (a.kind === 'image') {
-      lines.push(`@${a.path}: [image attached — ${a.kb}KB ${a.mime.split('/')[1]}, sent as a vision image]`);
+      const size = a.width && a.height ? ` ${a.width}×${a.height}` : '';
+      lines.push(`@${a.path}: [image attached — ${a.kb}KB ${a.mime.split('/')[1]}${size}, sent as a vision image]`);
     } else {
       const lang = FENCE_LANG[path.extname(a.path).slice(1).toLowerCase()] || '';
       lines.push(`@${a.path}:`, `\`\`\`\`${lang}`, a.content, '\`\`\`\`');
@@ -158,7 +197,7 @@ export function expandMentions(input, opts = {}) {
     text,
     block: lines.join('\n') + '\n',
     attached,
-    images: attached.filter((a) => a.ok && a.kind === 'image').map((a) => ({ name: a.path, dataUrl: a.dataUrl })),
+    images: attached.filter((a) => a.ok && a.kind === 'image').map((a) => ({ name: a.path, dataUrl: a.dataUrl, width: a.width, height: a.height })),
   };
 }
 
@@ -207,12 +246,14 @@ function attachOne(rel, { root, readCap, dirCap, maxFileBytes, maxImageBytes, bu
       return { path: rel, ok: false, error: e.message };
     }
     const mime = IMAGE_MIME[rel.split('.').pop().toLowerCase()];
+    const dimensions = imageDimensions(buf);
     return {
       path: rel,
       ok: true,
       kind: 'image',
       mime,
       kb: Math.max(1, Math.round(st.size / 1024)),
+      ...(dimensions || {}),
       bytes: st.size,
       dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
     };

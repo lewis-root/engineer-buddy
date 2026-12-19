@@ -13,6 +13,7 @@
 import { createInputBox } from './inputbox.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createChat } from '../agent/chat.js';
 import { buildEnvironmentContext } from '../agent/environment.js';
@@ -40,7 +41,7 @@ import { HookRunner } from '../hooks.js';
 import { connectMcpServers, buildMcpTools, describeMcpServers, MCP_CONFIG_PATH } from '../tools/mcp.js';
 import { ensureHarness, loadHarness, harnessContext } from '../harness/scaffold.js';
 import { HARNESS_DIR } from '../harness/defaults.js';
-import { SessionRecorder, listSessions, loadSession, sessionInfo, resumeMessages, writeExport, latestSession, findSession, renameSession, forkSession, writeHtmlExport, importSession } from '../session.js';
+import { SessionRecorder, listSessions, loadSession, sessionInfo, resumeMessages, writeExport, latestSession, findSession, renameSession, forkSession, writeHtmlExport, importSession, exportHtml, shareGist } from '../session.js';
 import { searchIndex as searchSessionsIndex, buildIndex as buildSessionsIndex } from '../sessionsidx.js';
 import { reflect, recentLessons, experiencePath } from '../learn.js';
 import { runSelfAudit, renderSelfAudit } from '../selfaudit.js';
@@ -67,7 +68,7 @@ import { buildExtraRoots, listConfiguredDirs, addProjectDir, removeProjectDir, a
 import { loadReporters, findReporter, runReporter } from '../tools/reporters.js';
 import * as Channels from '../channels.js';
 import { discoverPlugins, installPlugin, removePlugin, setPluginEnabled, marketplaceEntries, summarizeBundles, pluginKindDirs } from '../plugins.js';
-import { truncate, debugLog } from '../util.js';
+import { truncate, debugLog, baseSpawnEnv } from '../util.js';
 import { runSupervisedTask } from '../agent/supervised-run.js';
 import { detectVerifyCmd } from '../agent/orchestrator.js';
 import { supervisorHeader, renderSupervisorEvent, renderSupervisorStreamEvent, supervisorResult } from './supervisor-ui.js';
@@ -139,7 +140,7 @@ export const SLASH_DESCRIPTIONS = {
   copy: 'Copy an observation to the clipboard — /copy alone lists the register · /copy reply',
   'terminal-setup': 'Teach this terminal shift+enter = newline (prints the exact steps)',
   vim: 'Toggle vim modal editing on the input line (normal/insert, hjkl, dd/yy/p)',
-  diff: 'Show uncommitted changes (git status + stat + diff)',
+  diff: 'Show uncommitted changes — /diff session limits it to files Buddy touched',
   ci: 'Show the latest CI run per branch (GitHub/GitLab — /ci [branch])',
   'pr-comments': 'Pull PR/MR review comments — /pr-comments [n] · attaches to your next task',
   channels: 'Webhook channels — status / drain (.buddy/channels/)',
@@ -231,6 +232,62 @@ export function renderStatusline(template, ctx = {}) {
     .trim();
 }
 
+/** A statusline value is a script when it starts with `script:` (v0.78.0). */
+export function statuslineScript(value) {
+  const t = String(value || '').trim();
+  if (!t.startsWith('script:')) return null;
+  const cmd = t.slice('script:'.length).trim();
+  return cmd || null;
+}
+
+/** One line, no terminal control bytes, bounded — script output is a status
+ *  line, not a second terminal. Pure. */
+export function sanitizeStatuslineOutput(text, { maxChars = 160 } = {}) {
+  let s = String(text ?? '');
+  s = s.replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)?/g, '');
+  s = s.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
+  s = s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  s = s.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
+  s = s.replace(/\s+/g, ' ').trim();
+  return s.length > maxChars ? `${s.slice(0, maxChars - 1)}…` : s;
+}
+
+/** Run a configured statusline script with a hard timeout and a clean env.
+ *  Injectable runner keeps tests offline. Never throws. */
+export function runStatuslineScript(script, ctx = {}, { root = process.cwd(), runner = spawnSync, timeoutMs = 2000 } = {}) {
+  const cmd = String(script || '').trim();
+  if (!cmd) return '';
+  try {
+    const env = {
+      ...baseSpawnEnv(),
+      BUDDY_BRANCH: String(ctx.branch || ''),
+      BUDDY_GATEWAY: String(ctx.gateway || ''),
+      BUDDY_CTX: String(ctx.ctx || ''),
+      BUDDY_SESSION: String(ctx.session || ''),
+      BUDDY_TODO: String(ctx.todo || ''),
+      BUDDY_CWD: String(ctx.cwd || ''),
+    };
+    const shell = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh';
+    const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', cmd] : ['-c', cmd];
+    const r = runner(shell, shellArgs, { cwd: root, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 64 * 1024, env });
+    if (r?.error || (r?.status !== 0 && r?.status != null)) {
+      debugLog(`statusline script failed: ${r?.error?.message || `exit ${r?.status}`}`);
+      return '';
+    }
+    return sanitizeStatuslineOutput(r?.stdout || '');
+  } catch (e) {
+    debugLog(`statusline script threw: ${e.message}`);
+    return '';
+  }
+}
+
+/** Template or script — the one entry point the turn footer uses. */
+export async function renderStatuslineAsync(value, ctx = {}, opts = {}) {
+  const script = statuslineScript(value);
+  if (script) return runStatuslineScript(script, ctx, opts);
+  return renderStatusline(value, ctx);
+}
+
 /** /compare — pure formatter for one gateway result row. */
 export function formatCompareResult(r) {
   if (!r.ok) return `${c.bold(r.gateway)}: ${c.red('failed')} — ${truncate(r.error || 'unknown error', 160)}`;
@@ -244,16 +301,34 @@ export function parseSlash(input) {
   return { name: name.toLowerCase(), args: rest.join(' ') };
 }
 
+/** Per-file diff coloring: additions green, removals red, hunks cyan. */
+export function colorizeDiff(text) {
+  return String(text || '')
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('+++') || line.startsWith('---')) return c.bold(line);
+      if (line.startsWith('@@')) return c.cyan(line);
+      if (line.startsWith('+')) return c.green(line);
+      if (line.startsWith('-')) return c.red(line);
+      return line;
+    })
+    .join('\n');
+}
+
 /** Pure formatter for /diff — status, stat and the body, capped. */
-export function formatDiffReport({ status = '', stat = '', diff = '', gitFailed = null } = {}) {
+export function formatDiffReport({ status = '', stat = '', diff = '', gitFailed = null, scopeLabel = null, touched = 0 } = {}) {
   if (gitFailed) return `\n  ${c.red('git failed')}: ${truncate(gitFailed, 240)}\n`;
-  if (!status.trim() && !stat.trim()) return '\n  working tree clean — nothing to show\n';
+  if (!status.trim() && !stat.trim()) {
+    return touched
+      ? `\n  no diff in the ${touched} file${touched === 1 ? '' : 's'} this session touched — they may be clean or untracked\n`
+      : '\n  working tree clean — nothing to show\n';
+  }
   return [
     '',
-    `${c.bold('Uncommitted changes')} ${c.dim('(vs HEAD)')}`,
+    `${c.bold('Uncommitted changes')} ${c.dim(`(vs HEAD${scopeLabel ? ` · ${scopeLabel}` : ''})`)}`,
     status.trim(),
     ...(stat.trim() ? ['', c.gray(stat.trim())] : []),
-    ...(diff.trim() ? ['', c.dim(truncate(diff.trim(), 6000))] : []),
+    ...(diff.trim() ? ['', c.dim(colorizeDiff(truncate(diff.trim(), 6000)))] : []),
     '',
   ].join('\n');
 }
@@ -2172,19 +2247,34 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
         break;
       }
       case 'diff': {
-        const st = await runBash('git status --short', { cwd: root, timeoutMs: 15000 });
+        const darg = String(args || '').trim().toLowerCase();
+        const sessionOnly = darg === 'session' || darg === '--session';
+        if (darg && !sessionOnly && darg !== 'all' && darg !== '--all') {
+          say(`  usage: /diff — working tree · /diff session — only files Buddy touched this session · /diff all — working tree\n`);
+          break;
+        }
+        const touched = sessionOnly && scope?.touchedFiles ? scope.touchedFiles() : [];
+        if (sessionOnly && !touched.length) {
+          say('\n  no files touched by Buddy this session yet\n');
+          break;
+        }
+        const paths = touched.map((f) => `'${String(f).replace(/'/g, `'\\''`)}'`).join(' ');
+        const suffix = paths ? ` -- ${paths}` : '';
+        const st = await runBash(`git status --short${suffix}`, { cwd: root, timeoutMs: 15000 });
         if (!st.ok && /not a git repository/i.test(st.stderr || '')) {
           say('\n  not a git repository — /diff needs git\n');
           break;
         }
-        const dv = await runBash('git diff HEAD --stat', { cwd: root, timeoutMs: 15000 });
-        const df = await runBash('git diff HEAD', { cwd: root, timeoutMs: 15000, maxOutputChars: 12000 });
+        const dv = await runBash(`git diff HEAD --stat${suffix}`, { cwd: root, timeoutMs: 15000 });
+        const df = await runBash(`git diff HEAD${suffix}`, { cwd: root, timeoutMs: 15000, maxOutputChars: 12000 });
         say(
           formatDiffReport({
             status: st.stdout || '',
             stat: dv.stdout || '',
             diff: df.stdout || '',
             gitFailed: st.ok ? null : st.stderr || 'git status failed',
+            scopeLabel: sessionOnly ? `${touched.length} session file${touched.length === 1 ? '' : 's'}` : null,
+            touched: touched.length,
           })
         );
         break;
@@ -2404,8 +2494,17 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           break;
         }
         try {
-          const out = writeHtmlExport(root, recorder.path, { title: args.trim() || undefined });
-          say(`\n  ${c.green('✓ shared')} → ${c.bold(out)} ${c.dim('— one self-contained HTML file, no external resources')}\n`);
+          const shareArgs = args.trim();
+          const gist = /^gist(?:\s+|$)/i.test(shareArgs);
+          const title = gist ? shareArgs.replace(/^gist\s*/i, '').trim() : shareArgs;
+          const out = writeHtmlExport(root, recorder.path, { title: title || undefined });
+          if (!gist) {
+            say(`\n  ${c.green('✓ shared')} → ${c.bold(out)} ${c.dim('— one self-contained HTML file, no external resources · /share gist to upload a secret gist')}\n`);
+            break;
+          }
+          const r = await shareGist(exportHtml(recorder.path, { title: title || undefined }), { description: title || 'Engineer Buddy session' });
+          if (r.error) say(`\n  ${c.red('gist upload failed')}: ${r.error}\n  ${c.dim(`local copy: ${out}`)}\n`);
+          else say(`\n  ${c.green('✓ secret gist')} → ${c.bold(r.url)} ${c.dim('(unlisted; anyone with the link can read it)')}\n  ${c.dim(`local copy: ${out}`)}\n`);
         } catch (e) {
           say(`\n  ${c.red('share failed')}: ${e.message}\n`);
         }
@@ -2522,7 +2621,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
         const t = args.trim();
         if (!t) {
           say(`\n  usage: ${c.bold('/statusline "{branch} · {gateway} · {ctx}% ctx · #{todo} todo"')}` +
-              `\n  ${c.dim('placeholders: {branch} {gateway} {ctx} {session} {todo} {cwd} — off with /statusline off')}` +
+              `\n  ${c.dim('placeholders: {branch} {gateway} {ctx} {session} {todo} {cwd} · script mode: /statusline script <command> · off with /statusline off')}` +
               (statuslineRef.template ? `\n  current: ${c.bold(statuslineRef.template)}` : '\n  current: (off)') +
               '\n');
           break;
@@ -2533,9 +2632,18 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           say(`\n  ${c.green('✓ statusline off')}\n`);
           break;
         }
+        const script = t.startsWith('script:') ? t.slice('script:'.length).trim() : null;
+        if (t.startsWith('script:') && !script) {
+          say(`\n  usage: ${c.bold('/statusline script <command>')}${c.dim(' — stdout becomes the status line (2s timeout)')}\n`);
+          break;
+        }
         statuslineRef.template = t;
         try { setChatSetting(root, 'statusline', t); } catch { /* best effort */ }
-        say(`\n  ${c.green('✓ statusline set')} — rendered after every turn:\n  ${renderStatusline(t, { branch: 'main', gateway: 'kilo', ctx: '12', session: 'my-session', todo: '2/5', cwd: path.basename(root) })}\n`);
+        if (script) {
+          say(`\n  ${c.green('✓ statusline script set')} — runs after every turn (2s timeout):\n  ${c.dim(script)}\n`);
+        } else {
+          say(`\n  ${c.green('✓ statusline set')} — rendered after every turn:\n  ${renderStatusline(t, { branch: 'main', gateway: 'kilo', ctx: '12', session: 'my-session', todo: '2/5', cwd: path.basename(root) })}\n`);
+        }
         break;
       }
       case 'why': {
@@ -3259,14 +3367,14 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           const ribbon = renderDoneRibbon({ steps: out.steps || 0, tools: toolCallsThisTurn, ms: secs * 1000, bytes: turnStreamBytes, denied: turnDenied, errors: turnErrors });
           console.log(`${ribbon}${c.gray(` · ${ctxK}k ctx${gw ? ` · ${gw}` : ''}`)}`);
           // /statusline (v0.22.0) — one configured line under the footer.
-          const statusLine = renderStatusline(statuslineRef.template, {
+          const statusLine = await renderStatuslineAsync(statuslineRef.template, {
             branch: (git || '').replace(/^on\s+/, ''),
             gateway: lastGateway || '',
             ctx: `${ctxK}k`,
             session: recorder ? path.basename(recorder.path, '.jsonl') : '',
             todo: todoState.latest ? `${todoState.latest.filter((t) => t.status === 'done').length}/${todoState.latest.length}` : '',
             cwd: path.basename(root),
-          });
+          }, { root });
           if (statusLine) console.log(c.gray(`  ${statusLine}`));
           }
           debugLog(`turn done: steps=${out.steps} said=${out.said ? 'yes' : 'no'}`);

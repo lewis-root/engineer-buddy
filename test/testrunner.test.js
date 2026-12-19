@@ -224,3 +224,26 @@ test('works fast', () => { throw new Error('wrong test'); });
   const result = await createTestTool({ root }).run({ target: 'test/a.test.js::works (fast)' });
   assert.match(result, /1 run · 1 passed · 0 failed/);
 });
+
+test('testrunner: external coverage tables parse (c8/nyc, pytest-cov, go)', async () => {
+  const { parseCoverageOutput, formatCoverageReport } = await import('../src/tools/testrunner.js');
+  const istanbul = parseCoverageOutput('c8', [
+    'File      | % Stmts | % Branch | % Funcs | % Lines',
+    'All files |   85.00 |    70.00 |   80.00 |   90.00',
+    ' src/a.js |   90.00 |    75.00 |   88.00 |   95.00',
+  ].join('\n'));
+  assert.equal(istanbul.all.line, 90);
+  assert.equal(istanbul.files[0].file, 'src/a.js');
+  assert.match(formatCoverageReport(istanbul), /least-covered files/);
+
+  const pytest = parseCoverageOutput('pytest-cov', [
+    'Name       Stmts   Miss  Cover   Missing',
+    'src/a.py      20      2    90%   4-5',
+    'TOTAL         20      2    90%',
+  ].join('\n'));
+  assert.equal(pytest.all.line, 90);
+  assert.equal(pytest.files[0].line, 90);
+
+  const go = parseCoverageOutput('go-cover', 'ok  example/pkg  0.2s  coverage: 81.5% of statements');
+  assert.match(formatCoverageReport(go), /lines 81\.5%/);
+});

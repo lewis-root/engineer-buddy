@@ -230,9 +230,9 @@ export function renderFilePreview({ path, op, bytes }) {
 }
 
 /** Context budget bar — where the window actually goes (/context). */
-export function renderContextBar({ parts, system, conversation, budget, turns, planMode, autoAt }, { indent = '  ' } = {}) {
+export function renderContextBar({ parts, system, conversation, budget, turns, planMode, autoAt, tokensPerChar = null, windows = null }, { indent = '  ' } = {}) {
   const k = (n) => `${(n / 1000).toFixed(1)}k`;
-  const tok = (n) => `~${Math.round(n / 4 / 100) / 10}k tok`;
+  const tok = (n) => `~${Math.round((n * (tokensPerChar || 0.25)) / 100) / 10}k tok${tokensPerChar ? ' measured' : ''}`;
   const width = 26;
   const used = conversation;
   const frac = Math.max(0, Math.min(1, used / Math.max(budget, 1)));
@@ -249,6 +249,9 @@ export function renderContextBar({ parts, system, conversation, budget, turns, p
     `${indent}${c.gray('system prompt (always loaded)')}`,
     renderTable(rows, { indent: indent + '  ' }),
     `${indent}${c.gray('system total')} ${c.bold(k(system))} chars ${c.gray(tok(system))} · ${c.gray('compaction keeps the last 4 messages and summarizes the rest')}`,
+    ...(windows && Object.keys(windows).length
+      ? [`${indent}${c.gray(`gateway windows: ${Object.entries(windows).map(([g, n]) => `${g} ~${Math.round(n / 100) / 10}k`).join(' · ')}`)}`]
+      : []),
     ...(autoAt
       ? [`${indent}${c.gray(`auto-compact at ~${k(autoAt)} chars (80% of budget) — the loop summarizes BEFORE the wall, /compact forces it anytime`)}`]
       : []),

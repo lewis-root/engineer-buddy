@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { parseMentions, expandMentions, completeMention } from '../src/terminal/mentions.js';
+import { parseMentions, expandMentions, completeMention, imageDimensions } from '../src/terminal/mentions.js';
 
 function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-mention-'));
@@ -134,4 +134,15 @@ test('mentions: completion ranks safe paths, keeps secrets out, and is prefix-aw
   assert.deepEqual(completeMention(root, 'zzz-no-match'), []);
   const src = completeMention(root, 'src/');
   assert.ok(src.some((r) => r.insert === 'src/lib/util.js'));
+});
+
+test('mentions: image headers yield dimensions in the attachment card', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0x40, 0, 0, 0, 0xf0]);
+  assert.deepEqual(imageDimensions(png), { width: 320, height: 240 });
+  assert.equal(imageDimensions(Buffer.from('not an image')), null);
+  const root = tmpRoot();
+  fs.writeFileSync(path.join(root, 'shot.png'), png);
+  const out = expandMentions('look at @shot.png', { root });
+  assert.match(out.block, /320×240/);
+  assert.equal(out.images[0].width, 320);
 });

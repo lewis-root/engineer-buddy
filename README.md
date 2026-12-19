@@ -77,13 +77,29 @@ buddy benchmark --resume   # reuse PASS rows, rerun only the gaps
 
 ### The suite
 
-![The full test suite: 1,804 passing, 0 failing](docs/screenshots/tests.png)
+![The full test suite: 1,836 passing, 0 failing](docs/screenshots/tests.png)
 
 ```bash
 npm run test:ci
 ```
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
+
+## What changed in 0.78.0
+
+This release clears the deferred tails in one batch instead of shipping them one at a time.
+
+- **Repo map ranking.** Map lines now carry a use count and sort by it, so the most-referenced declarations survive the budget first. Signatures from 0.77.0 stay.
+- **Statusline scripts.** `/statusline script:<command>` runs the command on every render, with a 2s timeout, a clean environment and ANSI/control bytes stripped to one line. The template form remains the default.
+- **Session-scoped diff.** `/diff session` colours hunks and refuses to blame files this session never touched; an empty scoped diff says "no diff in the N files" instead of printing the whole repo.
+- **HTTP cookie jar.** The `http` tool accepts `"cookies": true` to keep a host/path-scoped jar across calls. Cookies are off by default, secure cookies only travel over https, and the jar is bounded per host and overall.
+- **Coverage without an install.** The `test` tool now detects a project-local `c8`/`nyc`, falls back to Node's built-in coverage, and parses `pytest-cov` and `go test -cover`. No new dependency.
+- **LSP completions and rename.** `lsp_complete` returns compiler-grade completions; `lsp_rename` previews the workspace edit by default and writes it through the normal checkpointed file writer when `"apply": true`.
+- **Image cards carry dimensions.** `@shot.png` attachment cards now include the PNG/GIF/JPEG/WebP width and height, read from the header without decoding the image.
+- **Optional gist sharing.** `/share gist [title]` uploads the HTML transcript as a secret GitHub gist when `GITHUB_TOKEN` is set; the default `/share` stays local and keyless, and a missing token is a clear message, not a failed turn.
+- **Measured context bar.** `/context` now uses the gateway-reported tokens-per-character ratio once a gateway reports usage, and lists configured gateway windows. It falls back to the honest chars÷4 estimate before that.
+- **Opt-in type gate.** `chat.typeCheckEdits: true` asks the language server about the proposed `fs_write` content and refuses a new severity-1 error before the file changes. It is off by default; no server means no gate.
+- **Tests.** 1,845 total · 1,836 pass · 0 fail · 9 environment skips. No new runtime dependencies.
 
 ## What changed in 0.77.0
 

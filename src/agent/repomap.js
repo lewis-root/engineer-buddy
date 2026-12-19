@@ -140,7 +140,7 @@ export function rankFiles(files, churn) {
  * @param files optional file list (tests); default: the LocalRepo walk.
  * @param churn optional Map<path, commits> (tests); default: git log.
  */
-export function buildRepoMap(root, { files = null, churn = undefined, maxChars = 2800, maxFiles = 150, symbolsPerFile = 8 } = {}) {
+export function buildRepoMap(root, { files = null, churn = undefined, maxChars = 2800, maxFiles = 150, symbolsPerFile = 8, references = true } = {}) {
   let list = files;
   if (!list) {
     try {
@@ -152,23 +152,52 @@ export function buildRepoMap(root, { files = null, churn = undefined, maxChars =
   }
   const churnMap = churn === undefined ? gitChurnMap(root) : churn;
   const ranked = rankFiles(list.filter((f) => CODE_EXT.has(path.extname(f).slice(1).toLowerCase())), churnMap).slice(0, maxFiles);
+  // One read pass feeds both the map and the def→reference counts. A token
+  // count minus definition count is a cheap, honest "how often is this name
+  // used" signal — regex-based like the rest of the map, not a compiler.
+  const contents = new Map();
+  const detailsByFile = new Map();
+  const tokenCounts = new Map();
+  const defCounts = new Map();
+  if (references) {
+    for (const rel of ranked) {
+      let content = '';
+      try {
+        const abs = path.resolve(root, rel);
+        const st = fs.statSync(abs);
+        if (!st.isFile() || st.size > 400_000) continue;
+        content = fs.readFileSync(abs, 'utf8');
+      } catch {
+        continue;
+      }
+      contents.set(rel, content);
+      const details = extractSymbolDetails(rel, content);
+      detailsByFile.set(rel, details);
+      for (const d of details) defCounts.set(d.name, (defCounts.get(d.name) || 0) + 1);
+      for (const m of content.matchAll(/[A-Za-z_$][\w$]*/g)) tokenCounts.set(m[0], (tokenCounts.get(m[0]) || 0) + 1);
+    }
+  }
+  const usesOf = (name) => Math.max(0, (tokenCounts.get(name) || 0) - (defCounts.get(name) || 0));
   const lines = [];
   let symbols = 0;
   let truncated = false;
   let used = 0;
   for (const rel of ranked) {
-    let content = '';
-    try {
-      const abs = path.resolve(root, rel);
-      const st = fs.statSync(abs);
-      if (!st.isFile() || st.size > 400_000) continue;
-      content = fs.readFileSync(abs, 'utf8');
-    } catch {
-      continue;
+    let content = contents.get(rel);
+    if (content == null) {
+      try {
+        const abs = path.resolve(root, rel);
+        const st = fs.statSync(abs);
+        if (!st.isFile() || st.size > 400_000) continue;
+        content = fs.readFileSync(abs, 'utf8');
+      } catch {
+        continue;
+      }
     }
-    const syms = extractSymbolDetails(rel, content).slice(0, symbolsPerFile);
+    const details = detailsByFile.get(rel) || extractSymbolDetails(rel, content);
+    const syms = (references ? [...details].sort((a, b) => usesOf(b.name) - usesOf(a.name)) : details).slice(0, symbolsPerFile);
     if (!syms.length) continue;
-    const line = `${rel}: ${syms.map((s) => s.signature).join(', ')}`;
+    const line = `${rel}: ${syms.map((s) => `${s.signature}${references && usesOf(s.name) ? `×${usesOf(s.name)}` : ''}`).join(', ')}`;
     if (used + line.length + 1 > maxChars) {
       // A budget too small for even one full line still deserves a hint:
       // show the first file truncated rather than an empty map.

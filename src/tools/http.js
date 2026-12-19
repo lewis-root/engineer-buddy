@@ -112,6 +112,87 @@ async function attempt(fetchImpl, url, init, timeoutMs, signal) {
   }
 }
 
+
+/** A tiny in-memory cookie jar (opt-in per call with "cookies": true).
+ *  Host-scoped, path-scoped, secure-only when the URL is https, bounded.
+ *  No disk state and no cross-host leakage. */
+export function createCookieJar({ maxPerHost = 64, maxTotal = 300 } = {}) {
+  const hosts = new Map(); // host -> Map(name -> {value, path, secure, expires})
+  const all = () => [...hosts.values()].reduce((n, m) => n + m.size, 0);
+  const hostFor = (url) => String(url.hostname || '').toLowerCase();
+  const pathOk = (cookiePath, pathname) => {
+    const p = cookiePath || '/';
+    if (p === '/') return true;
+    return pathname === p || pathname.startsWith(p.endsWith('/') ? p : `${p}/`);
+  };
+  return {
+    headerFor(url) {
+      const host = hostFor(url);
+      const jar = hosts.get(host);
+      if (!jar?.size) return '';
+      const now = Date.now();
+      const pairs = [];
+      for (const [name, c] of jar) {
+        if (c.expires && c.expires <= now) { jar.delete(name); continue; }
+        if (c.secure && url.protocol !== 'https:') continue;
+        if (!pathOk(c.path, url.pathname || '/')) continue;
+        pairs.push(`${name}=${c.value}`);
+      }
+      return pairs.join('; ');
+    },
+    absorb(url, headers) {
+      const host = hostFor(url);
+      let list = [];
+      try {
+        if (typeof headers?.getSetCookie === 'function') list = headers.getSetCookie();
+        else if (typeof headers?.raw === 'function') list = headers.raw()['set-cookie'] || [];
+        else {
+          const raw = headers?.get?.('set-cookie');
+          if (raw) list = [raw];
+        }
+      } catch { list = []; }
+      if (!list?.length) return;
+      const jar = hosts.get(host) || new Map();
+      for (const raw of list.slice(0, 32)) {
+        const parts = String(raw).split(';').map((x) => x.trim());
+        const eq = parts[0]?.indexOf('=') ?? -1;
+        if (eq <= 0) continue;
+        const name = parts[0].slice(0, eq);
+        const value = parts[0].slice(eq + 1);
+        if (!name || /[\x00-\x20\x7F]/.test(name)) continue;
+        let path = '/';
+        let secure = false;
+        let expires = 0;
+        for (const attr of parts.slice(1)) {
+          const [k, ...v] = attr.split('=');
+          const key = k.toLowerCase();
+          const val = v.join('=');
+          if (key === 'path' && val.startsWith('/')) path = val.slice(0, 256);
+          else if (key === 'secure') secure = true;
+          else if (key === 'max-age') {
+            const n = Number(val);
+            if (Number.isFinite(n)) expires = n <= 0 ? 1 : Date.now() + n * 1000;
+          } else if (key === 'expires' && !expires) {
+            const t = Date.parse(val);
+            if (Number.isFinite(t)) expires = t;
+          }
+        }
+        if (expires && expires <= Date.now()) jar.delete(name);
+        else {
+          if (jar.size >= maxPerHost && !jar.has(name)) continue;
+          jar.set(name, { value: value.slice(0, 4096), path, secure, expires });
+        }
+      }
+      if (!jar.size) hosts.delete(host);
+      else if (!hosts.has(host)) {
+        if (all() >= maxTotal) return;
+        hosts.set(host, jar);
+      }
+    },
+    size() { return all(); },
+  };
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -119,7 +200,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {object} args  {method,url,headers,query,body,auth,retries,max_chars}
  * @param {object} opts  {fetchImpl,timeoutMs,env,signal}
  */
-export async function runHttpRequest(args = {}, { fetchImpl = globalThis.fetch, timeoutMs = 15000, env = process.env, signal, resolveRef } = {}) {
+export async function runHttpRequest(args = {}, { fetchImpl = globalThis.fetch, timeoutMs = 15000, env = process.env, signal, resolveRef, jar = null } = {}) {
   const method = String(args?.method || 'GET').toUpperCase();
   if (!HTTP_METHODS.has(method)) {
     return `ERROR: method "${method.slice(0, 12)}" not allowed — use one of ${[...HTTP_METHODS].join('/')}`;
@@ -149,6 +230,11 @@ export async function runHttpRequest(args = {}, { fetchImpl = globalThis.fetch, 
   const auth = await resolveAuthHeadersAsync(args?.auth, env, resolveRef);
   if (auth.error) return `ERROR: ${auth.error}`;
   Object.assign(headers, auth.headers);
+  const useCookies = args?.cookies === true && jar;
+  if (useCookies && !headers.cookie) {
+    const cookie = jar.headerFor(parsed);
+    if (cookie) headers.cookie = cookie;
+  }
 
   // Body: object → JSON (content-type set unless the caller did), string → as-is.
   let body;
@@ -175,6 +261,7 @@ export async function runHttpRequest(args = {}, { fetchImpl = globalThis.fetch, 
       const res = await attempt(fetchImpl, parsed.href, { method, headers, body }, timeoutMs, signal);
       const status = res.status;
       lastStatus = status;
+      if (useCookies) jar.absorb(parsed, res.headers);
       const ok = res.ok;
       const retryable = status === 429 || status >= 500;
       const ctype = String(res.headers?.get?.('content-type') || '');
@@ -227,17 +314,18 @@ export async function runHttpRequest(args = {}, { fetchImpl = globalThis.fetch, 
  */
 export function buildHttpTool({ fetchImpl = globalThis.fetch, timeoutMs = 15000, env = process.env, reporters = [] } = {}) {
   const reporterNames = (Array.isArray(reporters) ? reporters : []).map((r) => r.name).filter(Boolean);
+  const jar = createCookieJar();
   return {
     name: 'http',
     get description() {
       const rep = reporterNames.length
         ? ` Named API reporters configured for this project: ${reporterNames.join(', ')} (the user can run them with /report <name>; you can also send the same request yourself).`
         : '';
-      return `HTTP client for APIs: any method, custom headers, JSON bodies, auth via references (bearer/basic/header with env:"MY_TOKEN" or ref:"pass:…"/"op://…" — the secret never appears in args or transcripts), retries on 5xx/429. Mutating methods (POST/PUT/PATCH/DELETE) require user approval.${rep}`;
+      return `HTTP client for APIs: any method, custom headers, JSON bodies, auth via references (bearer/basic/header with env:"MY_TOKEN" or ref:"pass:…"/"op://…" — the secret never appears in args or transcripts), retries on 5xx/429. Pass "cookies":true to keep a host-scoped session cookie jar across calls. Mutating methods (POST/PUT/PATCH/DELETE) require user approval.${rep}`;
     },
-    args: '{"method":"GET","url":"https://api.github.com/repos/owner/repo/issues?per_page=5","headers":{"Accept":"application/vnd.github+json"},"auth":{"type":"bearer","env":"GITHUB_TOKEN"},"body":null,"retries":2,"max_chars":6000} — vault refs: {"auth":{"type":"bearer","ref":"pass:github/token"}}',
+    args: '{"method":"GET","url":"https://api.github.com/repos/owner/repo/issues?per_page=5","headers":{"Accept":"application/vnd.github+json"},"auth":{"type":"bearer","env":"GITHUB_TOKEN"},"body":null,"cookies":false,"retries":2,"max_chars":6000} — vault refs: {"auth":{"type":"bearer","ref":"pass:github/token"}}',
     riskyWhen: (a) => !SAFE_METHODS.has(String(a?.method || 'GET').toUpperCase()),
     render: (a) => `http ${String(a?.method || 'GET').toUpperCase()} ${a?.url || ''}`,
-    run: async (args, ctx = {}) => runHttpRequest(args, { fetchImpl, timeoutMs, env, signal: ctx.signal }),
+    run: async (args, ctx = {}) => runHttpRequest(args, { fetchImpl, timeoutMs, env, signal: ctx.signal, jar: ctx.jar || jar }),
   };
 }

@@ -178,3 +178,12 @@ test('repomap: rankFiles — churn desc then alphabetical, stable for ties', () 
   const churn = new Map([['b.js', 5], ['c.js', 5]]);
   assert.deepEqual(rankFiles(['a.js', 'b.js', 'c.js', 'd.js'], churn), ['b.js', 'c.js', 'a.js', 'd.js']);
 });
+
+test('repomap: def→reference counts rank symbols by use', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'alpha.js'), 'export function helper() {}\nexport function alpha() { helper(); helper(); }\n');
+  fs.writeFileSync(path.join(root, 'src', 'use.js'), 'import { helper } from "./alpha.js";\nhelper();\n');
+  const m = buildRepoMap(root, { churn: null });
+  assert.match(m.text, /src\/alpha\.js: helper\(\)×4, alpha\(\)/, m.text);
+});

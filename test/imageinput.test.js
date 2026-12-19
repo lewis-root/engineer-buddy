@@ -47,7 +47,7 @@ test('image mentions: @shot.png attaches as a vision image, never a text fence',
   assert.equal(a.kind, 'image');
   assert.equal(a.mime, 'image/png');
   assert.match(a.dataUrl, /^data:image\/png;base64,/);
-  assert.match(ex.block, /\[image attached — .*KB png, sent as a vision image\]/);
+  assert.match(ex.block, /\[image attached — .*KB png(?: \d+×\d+)?, sent as a vision image\]/);
   assert.doesNotMatch(ex.block, /base64/, 'base64 never enters the transcript block');
   assert.equal(ex.images.length, 1);
   assert.equal(ex.images[0].name, 'shots/shot.png');

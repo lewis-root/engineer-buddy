@@ -102,6 +102,8 @@ test('tools: lsp_* degrade with honest errors when no server; disabled mode', as
   const tools = Object.fromEntries(buildLocalTools({ scope }).map((t) => [t.name, t]));
   assert.match(await tools.lsp_diagnostics.run({ path: 'src/app.rb' }), /no language server support/);
   assert.match(await tools.lsp_diagnostics.run({}), /^ERROR: path required/);
+  assert.match(await tools.lsp_complete.run({ path: 'src/app.rb', line: 1 }), /no language server support/);
+  assert.match(await tools.lsp_rename.run({ path: 'src/app.rb', line: 1, new_name: 'x' }), /no language server support/);
   // ts server not installed here → _ensure throws with the install hint
   const out = await tools.lsp_goto_def.run({ path: 'src/app.js', line: 1, column: 1 });
   assert.match(out, /unavailable|install|timed out/i);
@@ -112,6 +114,8 @@ test('tools: lsp_* degrade with honest errors when no server; disabled mode', as
   assert.equal(off.lsp_diagnostics, undefined);
   assert.equal(off.lsp_goto_def, undefined);
   assert.equal(off.lsp_refs, undefined);
+  assert.equal(off.lsp_complete, undefined);
+  assert.equal(off.lsp_rename, undefined);
 });
 
 test('edits still work with LSP enabled (diagnostics ride along silently)', async () => {
@@ -165,4 +169,31 @@ test('docsCatalog: injected impl parses slugs; garbage degrades to null', async 
   resetDocsState();
   const bad = await docsCatalog({ fetchImpl: async () => ({ ok: true, body: 'not json{`' }) });
   assert.equal(bad, null);
+});
+
+test('lsp: workspace edits flatten and apply in reverse order', async () => {
+  const { flattenWorkspaceEdit, applyTextEdits } = await import('../src/tools/local.js');
+  const edit = {
+    changes: {
+      'file:///tmp/a.js': [
+        { range: { start: { line: 0, character: 9 }, end: { line: 0, character: 12 } }, newText: 'renamed' },
+        { range: { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } }, newText: 'renamed' },
+      ],
+    },
+  };
+  const files = flattenWorkspaceEdit(edit);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].edits.length, 2);
+  const out = applyTextEdits('function old() {}\n  old();\n', files[0].edits);
+  assert.equal(out, 'function renamed() {}\n  renamed();\n');
+});
+
+test('lsp: rename rejects resource operations and invalid ranges', async () => {
+  const { flattenWorkspaceEdit, applyTextEdits } = await import('../src/tools/local.js');
+  const files = flattenWorkspaceEdit({ documentChanges: [
+    { kind: 'create', uri: 'file:///tmp/new.js' },
+    { textDocument: { uri: 'file:///tmp/a.js' }, edits: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: 'x' }] },
+  ] });
+  assert.equal(files.length, 1);
+  assert.equal(applyTextEdits('abc', [{ range: { start: { line: 0, character: 3 }, end: { line: 0, character: 1 } }, newText: 'x' }]), 'abc');
 });

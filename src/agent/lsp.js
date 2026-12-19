@@ -206,6 +206,8 @@ export class LspConnection {
         capabilities: {
           textDocument: {
             publishDiagnostics: { relatedInformation: false },
+            completion: { completionItem: { snippetSupport: false } },
+            rename: { prepareSupport: false },
           },
         },
       }, 6000);
@@ -357,6 +359,58 @@ export class LspConnection {
     });
   }
 
+  async completion(rel, line0, char0) {
+    await this._ensure();
+    const uri = await this.open(rel);
+    return this.request('textDocument/completion', {
+      textDocument: { uri },
+      position: { line: line0, character: char0 },
+      context: { triggerKind: 1 },
+    });
+  }
+
+  async rename(rel, line0, char0, newName) {
+    await this._ensure();
+    const uri = await this.open(rel);
+    return this.request('textDocument/rename', {
+      textDocument: { uri },
+      position: { line: line0, character: char0 },
+      newName: String(newName),
+    });
+  }
+
+  /** Diagnostics for PROPOSED content (the before-apply type gate). Sends
+   *  didChange with the proposed text, waits for the push, then restores the
+   *  on-disk text. A server that never pushes returns [] — opt-in, best effort. */
+  async diagnosticsForContent(rel, content, { waitMs = 1200 } = {}) {
+    if (!this.available) {
+      const ok = await this.start();
+      if (!ok) return [];
+    }
+    const abs = path.resolve(this.root, rel);
+    const uri = `file://${abs}`;
+    await this.open(rel);
+    this.diagnostics.delete(uri);
+    this.notify('textDocument/didChange', {
+      textDocument: { uri, version: Date.now() },
+      contentChanges: [{ text: String(content ?? '') }],
+    });
+    const deadline = Date.now() + waitMs;
+    let items = this.diagnostics.get(uri);
+    while (!items && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+      items = this.diagnostics.get(uri);
+    }
+    try {
+      const original = fs.readFileSync(abs, 'utf8');
+      this.notify('textDocument/didChange', {
+        textDocument: { uri, version: Date.now() + 1 },
+        contentChanges: [{ text: original }],
+      });
+    } catch { /* new file: leave the proposed buffer */ }
+    return items || [];
+  }
+
   /** Diagnostics for one file: ensure the server is up, open, wait for the push. */
   async diagnosticsFor(rel, { waitMs = 1200 } = {}) {
     if (!this.available) {
@@ -441,7 +495,10 @@ export function createLspHub(root, { servers = {} } = {}) {
     extFor,
     async definition(rel, line, char) { const e = extFor(rel); return e ? get(e).definition(rel, line, char) : Promise.reject(new Error(`no language server known for ${extLabel(rel)} — set one under chat.lsp.servers`)); },
     async references(rel, line, char, opts) { const e = extFor(rel); return e ? get(e).references(rel, line, char, opts) : Promise.reject(new Error(`no language server known for ${extLabel(rel)} — set one under chat.lsp.servers`)); },
+    async completion(rel, line, char) { const e = extFor(rel); return e ? get(e).completion(rel, line, char) : Promise.reject(new Error(`no language server known for ${extLabel(rel)} — set one under chat.lsp.servers`)); },
+    async rename(rel, line, char, newName) { const e = extFor(rel); return e ? get(e).rename(rel, line, char, newName) : Promise.reject(new Error(`no language server known for ${extLabel(rel)} — set one under chat.lsp.servers`)); },
     async diagnosticsFor(rel, opts) { const e = extFor(rel); return e ? get(e).diagnosticsFor(rel, opts) : Promise.resolve([]); },
+    async diagnosticsForContent(rel, content, opts) { const e = extFor(rel); return e ? get(e).diagnosticsForContent(rel, content, opts) : Promise.resolve([]); },
     status() {
       if (!probe) {
         const present = [];

@@ -9,6 +9,7 @@ import {
   resolveAuthHeaders,
   SAFE_METHODS,
   HTTP_METHODS,
+  createCookieJar,
 } from '../src/tools/http.js';
 import { subjectFor, evaluatePermission } from '../src/permissions.js';
 
@@ -207,4 +208,25 @@ test('chat loop: riskyWhen(GET) skips the gate; riskyWhen(POST) asks', async () 
   c = makeChat(['{"tool":"http","args":{"method":"POST","url":"https://api.example.com/"}}', '{"tool":"say","message":"done"}']);
   await c.turn('create it');
   assert.deepEqual(asked, ['http'], 'POST asks at the gate');
+});
+
+test('http cookies: opt-in jar persists by host and stays off by default', async () => {
+  const jar = createCookieJar();
+  const seen = [];
+  const fetchImpl = async (url, opts = {}) => {
+    seen.push(opts.headers?.cookie);
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'set-cookie': 'sid=abc; Path=/; HttpOnly' }),
+      text: async () => '{}',
+    };
+  };
+  await runHttpRequest({ url: 'https://api.example.com/a', cookies: true }, { fetchImpl, jar });
+  await runHttpRequest({ url: 'https://api.example.com/b', cookies: true }, { fetchImpl, jar });
+  await runHttpRequest({ url: 'https://api.example.com/c', cookies: false }, { fetchImpl, jar });
+  assert.equal(seen[0], undefined);
+  assert.equal(seen[1], 'sid=abc');
+  assert.equal(seen[2], undefined);
+  assert.equal(jar.size(), 1);
 });
