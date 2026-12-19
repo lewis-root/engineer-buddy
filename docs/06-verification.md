@@ -170,28 +170,35 @@ because their closure reaches the `extern "C"` block in `spawn.rt`.
 
 #### What was proved, and how the result was checked
 
-Two claims in the crate now carry `#[never_panics]`, which the prover checks
-rather than trusts:
+Six functions now carry `#[never_panics]`, which the prover checks rather than
+trusts:
 
 | claim | where | result |
 | --- | --- | --- |
+| `ascii_lower` never panics | `rattle/src/text.rt` | proved |
+| `ascii_upper` never panics | `rattle/src/text.rt` | proved |
+| `tool_key` never panics | `rattle/src/text.rt` | proved |
+| `lower_chars` never panics | `rattle/src/text.rt` | proved |
 | `is_ident` never panics | `rattle/src/policy.rt` | proved |
 | `estimate_tokens` never panics | `rattle/src/tokens.rt` | proved, after the prover rejected the first version |
 
-A pass is only worth reporting if a failure is reported too, so both were run
-against a deliberately broken copy:
+A pass is only worth reporting if a failure is reported too, so two of them were
+run against a deliberately broken copy:
 
 ```
 $ # is_ident with `if text.len() > 100 { panic!("control") }` added
 error: `policy-is_ident` has goals that proofs/ doesn't answer
     goal panic!panic-allowed, line 55 : ... → (policy-is_ident-panics_only_if this-call args.text)
 
+$ # tool_key with the same line added
+error: `text-tool_key` has goals that its tactic doesn't prove
+
 $ # estimate_tokens with `whole + 1` changed to `chars + 1`
 error: `tokens-estimate_tokens` has goals that its tactic doesn't prove
     goal add-allowed, line 41 : ((address_space target) ≤ (args.chars + 1)) → ...
 ```
 
-The second control is the interesting one, because the same goal is what the
+The last control is the interesting one, because the same goal is what the
 prover raised against the **original** code. `estimate_tokens` was
 `(chars + 3) / 4`; on a `usize` within three of its maximum, `chars + 3`
 overflows, and Rattle's arithmetic panics on overflow. The claim was false, the

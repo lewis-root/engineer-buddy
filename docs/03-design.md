@@ -100,9 +100,10 @@ one. The planned contracts, in priority order:
 | `agent::run` | `steps.len() <= max_steps + 1` | The loop terminates regardless of the model |
 | `http::decode_chunked` | output length `<=` sum of declared chunk sizes | A lying length cannot over-read |
 
-Two claims are now in the source and discharged by the prover, and they are not
-from this table: `policy::is_ident` and `tokens::estimate_tokens` carry
-`#[never_panics]`, and `scripts/rattle-prove.sh` proves both. The table above
+Six claims are now in the source and discharged by the prover, none from this
+table: `text::ascii_lower`, `ascii_upper`, `tool_key` and `lower_chars`,
+`policy::is_ident` and `tokens::estimate_tokens` carry `#[never_panics]`, and
+`scripts/rattle-prove.sh` proves all six. The table above
 stays a plan: each row needs a functional contract in `specs/Lib.antt`, and
 nothing is claimed until `theorem` returns 0 for it. `06-verification.md` §5.1
 records what was checked, how a false claim is rejected, and the overflow the

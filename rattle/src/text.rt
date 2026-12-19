@@ -6,6 +6,7 @@
 
 #![dialect(Rust)]
 
+#[never_panics]
 pub fn ascii_lower(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -14,6 +15,7 @@ pub fn ascii_lower(text: &str) -> String {
     out
 }
 
+#[never_panics]
 pub fn ascii_upper(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -23,6 +25,7 @@ pub fn ascii_upper(text: &str) -> String {
 }
 
 /// Lower-case characters of `text`, dropping `_` — the tool-name normal form.
+#[never_panics]
 pub fn tool_key(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -33,6 +36,7 @@ pub fn tool_key(text: &str) -> String {
     out
 }
 
+#[never_panics]
 pub fn lower_chars(text: &str) -> Vec<char> {
     text.chars().map(|c| c.to_ascii_lowercase()).collect()
 }
