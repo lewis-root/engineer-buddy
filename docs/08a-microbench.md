@@ -1,8 +1,8 @@
 # Benchmark report
 
-Generated 2026-12-19T17:36:59.573Z on linux/x64, 4 vCPU, 15990 MiB RAM.
+Generated 2026-12-19T18:55:57.473Z on linux/x64, 4 vCPU, 15990 MiB RAM.
 
-Iterations per benchmark: 2000. Node: v24.22.3. Each timed metric is the best of 3 runs. Load average at measurement: 0.98 0.71 1.15.
+Iterations per benchmark: 2000. Node: v24.22.3. Each timed metric is the best of 3 runs. Load average at measurement: 0.34 0.64 1.07.
 
 Both columns ran under the same load, in the same minute, on the same
 machine, so the ratio is meaningful even where the absolute numbers are
@@ -11,15 +11,15 @@ not: a busy host inflates both sides, and process-spawning benchmarks
 
 | measurement | original (Node) ms | mirror ms | native ms | ratio (mirror/node) | ratio (native/node) |
 |---|---|---|---|---|---|
-| protocol parse | 49.583 | 8.886 | 196.264 | 0.18 | 3.96 |
-| policy decide | 10.366 | 1.569 | 63.014 | 0.15 | 6.08 |
-| glob match | 1.571 | 0.577 | 21.613 | 0.37 | 13.76 |
-| diff parse+apply | 5.458 | 0.878 | 26.124 | 0.16 | 4.79 |
-| edit tool (read+write) | 3198.211 | 727.861 | 674.988 | 0.23 | 0.21 |
-| file write+read | 16.246 | 15.454 | 17.625 | 0.95 | 1.08 |
-| shell spawn | 6.23 | 6.599 | 6.738 | 1.06 | 1.08 |
-| startup (median) | 150.276 | 0.906 | 1.572 | 0.01 | 0.01 |
-| peak RSS (bench run) | 76560 kB | 2652 kB | 3488 kB | — | — |
+| protocol parse | 52.318 | 8.895 | 9.994 | 0.17 | 0.19 |
+| policy decide | 9.327 | 1.597 | 2.04 | 0.17 | 0.22 |
+| glob match | 1.449 | 0.573 | 0.686 | 0.40 | 0.47 |
+| diff parse+apply | 6.506 | 0.849 | 1.23 | 0.13 | 0.19 |
+| edit tool (read+write) | 3202.532 | 724.965 | 696.841 | 0.23 | 0.22 |
+| file write+read | 16.699 | 15.57 | 15.491 | 0.93 | 0.93 |
+| shell spawn | 6.564 | 6.721 | 6.585 | 1.02 | 1.00 |
+| startup (median) | 154.6 | 0.97 | 0.864 | 0.01 | 0.01 |
+| peak RSS (bench run) | 76500 kB | 2752 kB | 2168 kB | — | — |
 
 Ratio below 1 means the port is faster than the Node original.
 
@@ -52,7 +52,7 @@ same thing in both columns.
 - **mirror**: `/workspace/project/build/buddy-rustc` — compiled by `rustc -O` from the same sources. It measures the
   design, not Rattle: the code generator, the linker and the standard library
   are Rust's.
-- **native**: `/workspace/project/build/native/buddy` — compiled by the Rattle compiler. This is the only column that
+- **native**: `/workspace/project/build/s4/buddy` — compiled by the Rattle compiler. This is the only column that
   measures Rattle.
 
 ## What the numbers do not say
@@ -72,24 +72,24 @@ same thing in both columns.
     "implementation": "node",
     "node": "v24.22.3",
     "iterations": 2000,
-    "protocol_ms": 49.583,
+    "protocol_ms": 52.318,
     "protocol_ok": 12000,
     "protocol_failed": 0,
-    "policy_ms": 10.366,
+    "policy_ms": 9.327,
     "policy_allowed": 2000,
-    "diff_ms": 5.458,
-    "edit_ms": 3198.211,
-    "glob_ms": 1.571,
+    "diff_ms": 6.506,
+    "edit_ms": 3202.532,
+    "glob_ms": 1.449,
     "glob_hits": 2000,
-    "fs_ms": 16.246,
+    "fs_ms": 16.699,
     "fs_files": 300,
     "fs_bytes": 76800,
-    "shell_ms": 6.23,
+    "shell_ms": 6.564,
     "shell_runs": 3,
-    "startup_ms_median": 150.276,
-    "startup_ms_min": 145.095,
-    "startup_ms_max": 175.682,
-    "peak_rss_kb": 76560
+    "startup_ms_median": 154.6,
+    "startup_ms_min": 150.153,
+    "startup_ms_max": 163.593,
+    "peak_rss_kb": 76500
   },
   "ports": [
     {
@@ -99,57 +99,57 @@ same thing in both columns.
       "report": {
         "implementation": "rattle",
         "iterations": 2000,
-        "protocol_ms": 8.886,
+        "protocol_ms": 8.895,
         "protocol_ok": 12000,
         "protocol_failed": 0,
-        "policy_ms": 1.569,
+        "policy_ms": 1.597,
         "policy_allowed": 2000,
-        "diff_ms": 0.878,
-        "glob_ms": 0.577,
+        "diff_ms": 0.849,
+        "glob_ms": 0.573,
         "glob_hits": 2000,
-        "edit_ms": 727.861,
-        "fs_ms": 15.454,
+        "edit_ms": 724.965,
+        "fs_ms": 15.57,
         "fs_files": 300,
         "fs_bytes": 76800,
-        "shell_ms": 6.599,
+        "shell_ms": 6.721,
         "shell_runs": 3,
-        "plan_ms": 0.464,
+        "plan_ms": 0.448,
         "tokens_ms": 0,
         "tokens_total": 186000,
-        "startup_ms_median": 0.906,
-        "startup_ms_min": 0.899,
-        "startup_ms_max": 1.115,
-        "peak_rss_kb": 2652
+        "startup_ms_median": 0.97,
+        "startup_ms_min": 0.927,
+        "startup_ms_max": 1.206,
+        "peak_rss_kb": 2752
       }
     },
     {
       "name": "native",
       "kind": "native",
-      "binary": "/workspace/project/build/native/buddy",
+      "binary": "/workspace/project/build/s4/buddy",
       "report": {
         "implementation": "rattle",
         "iterations": 2000,
-        "protocol_ms": 196.264,
+        "protocol_ms": 9.994,
         "protocol_ok": 12000,
         "protocol_failed": 0,
-        "policy_ms": 63.014,
+        "policy_ms": 2.04,
         "policy_allowed": 2000,
-        "diff_ms": 26.124,
-        "glob_ms": 21.613,
+        "diff_ms": 1.23,
+        "glob_ms": 0.686,
         "glob_hits": 2000,
-        "edit_ms": 674.988,
-        "fs_ms": 17.625,
+        "edit_ms": 696.841,
+        "fs_ms": 15.491,
         "fs_files": 300,
         "fs_bytes": 76800,
-        "shell_ms": 6.738,
+        "shell_ms": 6.585,
         "shell_runs": 3,
-        "plan_ms": 10.506,
-        "tokens_ms": 0.232,
+        "plan_ms": 0.44,
+        "tokens_ms": 0.009,
         "tokens_total": 186000,
-        "startup_ms_median": 1.572,
-        "startup_ms_min": 1.542,
-        "startup_ms_max": 1.827,
-        "peak_rss_kb": 3488
+        "startup_ms_median": 0.864,
+        "startup_ms_min": 0.84,
+        "startup_ms_max": 1.154,
+        "peak_rss_kb": 2168
       }
     }
   ]

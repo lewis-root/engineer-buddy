@@ -57,6 +57,10 @@ The host-compiler path needs no toolchain at all:
 scripts/rustc-check.sh --test
 ```
 
+Both suites run against the native Rattle binary and pass: **16/16** CLI checks
+and **12/12** loop checks. The native binary is the one that matters; the mirror
+is kept because it isolates the port's design from the compiler.
+
 ## 3. Cross-implementation tests
 
 Two suites compare the port against the original rather than against itself.
@@ -64,8 +68,9 @@ Two suites compare the port against the original rather than against itself.
 **`tests/cli-surface.mjs`** (Node, no model, no network):
 
 ```bash
-node tests/cli-surface.mjs build/buddy-rustc   # or build/buddy after ./build.sh
-node tests/e2e_loop.mjs build/buddy-rustc
+node tests/cli-surface.mjs build/native/buddy  # the Rattle binary
+node tests/cli-surface.mjs build/buddy-rustc   # the same sources through rustc
+node tests/e2e_loop.mjs build/native/buddy
 ```
 
 It reads the original's command list from its own `--help`, runs every command

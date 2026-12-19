@@ -19,68 +19,93 @@ every run. This page keeps the analysis and the live-model results.
 
 ## Microbenchmarks (generated)
 
-See [08a-microbench.md](08a-microbench.md) for the current table and the method.
-The run of 2026-12-19T17:36Z had all three targets present, 2,000 iterations,
-load average 0.98:
+See [08a-microbench.md](08a-microbench.md) for the method. `bench/compare.mjs`
+regenerates that file on every run; the numbers below are from the run of
+2026-12-19T18:55Z, all three targets present, 2,000 iterations, load average
+0.34 (idle host, which matters — see the note on load below).
 
-| measurement | original (Node) ms | mirror (rustc -O) ms | native (Rattle) ms | native/node |
-|---|---|---|---|---|
-| protocol parse | 49.583 | 8.886 | 196.264 | 3.96 |
-| policy decide | 10.366 | 1.569 | 63.014 | 6.08 |
-| glob match | 1.571 | 0.577 | 21.613 | 13.76 |
-| diff parse+apply | 5.458 | 0.878 | 26.124 | 4.79 |
-| edit tool (read+write) | 3198.211 | 727.861 | 674.988 | 0.21 |
-| file write+read | 16.246 | 15.454 | 17.625 | 1.08 |
-| shell spawn | 6.230 | 6.599 | 6.738 | 1.08 |
-| startup (median) | 150.276 | 0.906 | 1.572 | 0.01 |
-| peak RSS (bench run) | 76,560 kB | 2,652 kB | 3,488 kB | — |
+| measurement | original (Node) ms | mirror (rustc -O) ms | native (Rattle) ms | native/node | mirror/native |
+|---|---|---|---|---|---|
+| protocol parse | 52.318 | 8.895 | 9.994 | **0.19** | 1.12 |
+| policy decide | 9.327 | 1.597 | 2.040 | **0.22** | 1.28 |
+| glob match | 1.449 | 0.573 | 0.686 | **0.47** | 1.20 |
+| diff parse+apply | 6.506 | 0.849 | 1.230 | **0.19** | 1.45 |
+| edit tool (read+write) | 3202.532 | 724.965 | 696.841 | **0.22** | 0.96 |
+| file write+read | 16.699 | 15.570 | 15.491 | **0.93** | 0.99 |
+| shell spawn | 6.564 | 6.721 | 6.585 | **1.00** | 0.98 |
+| startup (median) | 154.600 | 0.970 | 0.864 | **0.01** | 0.89 |
+| peak RSS (bench run) | 76,500 kB | 2,752 kB | 2,168 kB | — | — |
+
+### The two compilers, and why the first run of this table said the opposite
+
+An earlier run of this same table reported the native column **4x to 14x
+slower than Node**. That run was real, and so is this one: the difference is
+which stage of the Rattle compiler built the binary.
+
+| builder | `object` step | protocol parse | policy | glob | binary |
+|---|---|---|---|---|---|
+| stage 1 (bootstrap) | `--baseline` | 196.264 ms | 63.014 ms | 21.613 ms | 2,394,304 B |
+| stage 2 | optimizing | 9.994 ms | 2.040 ms | 0.686 ms | 831,040 B |
+| stage 3 | optimizing | 11.244 ms | 2.126 ms | 0.685 ms | 831,040 B |
+| stage 4 (`-O3`) | optimizing | 10.145 ms | 2.266 ms | 0.736 ms | 831,040 B |
+
+Stages 2, 3 and 4 emit **byte-identical** binaries for this crate
+(`sha256 eb0e2178…` for all three), so `-O3` here buys compiler speed, not
+program speed. Stage 1's `--baseline` generator is the whole difference, and it
+is 20x to 30x slower than stage 2 on the same source. The lesson is worth
+stating plainly, because it is the trap this project was asked to avoid: **a
+benchmark of a bootstrapping compiler is not a benchmark of the language.**
 
 ### What this says about Rattle
 
-The two port columns are the same sources. Their disagreement is the compiler,
-and it is large:
+Same sources, four builders, one table:
 
-- **Startup and memory are Rattle's wins, and they are real.** 1.6 ms to
-  `--version` against Node's 150 ms, 3.5 MB resident against 76 MB. A CLI that
-  starts in milliseconds is a different product from one that starts in a
-  sixth of a second; this is the compiled-binary effect, and it does not depend
-  on which compiler produced the binary.
-- **Pure computation is 4x to 14x slower than Node, and 5x to 23x slower than
-  the same code through `rustc -O`.** Protocol parsing (196 ms vs 8.9 ms),
-  policy decisions (63 ms vs 1.6 ms), glob matching (21.6 ms vs 0.6 ms), diff
-  application (26 ms vs 0.9 ms) all land in the same place. This is not a
-  property of the source: it is the stage-1 **baseline** generator, which the
-  compiler's own usage text describes as "for bootstrapping and testing the
-  compiler". It does not inline, does not keep values in registers, and emits
-  a call for every bounds check.
-- **I/O-bound work is at parity or better.** The edit tool is *faster* than
-  Node (675 ms vs 3,198 ms) because the port does not re-hash the file on every
-  edit; file write+read and shell spawn are within 8%, which is noise on a busy
-  host. For a coding agent, most wall time is model latency, then file I/O;
-  compute is the smallest term.
-- **Compilation speed is the number that did not go Rattle's way.** Same
-  sources, same machine:
+- **Rattle's codegen is within 1.1x to 1.45x of `rustc -O` on the same code.**
+  Protocol parsing 9.99 ms against 8.90 ms, policy 2.04 against 1.60, glob 0.69
+  against 0.57, diff 1.23 against 0.85. That gap is real but small, and it is
+  the compiler's, not the port's: the two columns are the same files.
+- **Against Node, the Rattle build wins on every compute path**: 2x to 5x
+  faster on parsing, policy, globbing and diffing, and 4.6x faster on the edit
+  tool (697 ms against 3,203 ms) because the port does not re-hash the file on
+  every edit.
+- **Startup is 179x faster** (0.86 ms against 155 ms) and **peak RSS is 35x
+  smaller** (2.2 MB against 76 MB). These are the compiled-binary effects, and
+  they hold for either compiler.
+- **I/O-bound work is at parity.** File write+read 15.5 ms against 16.7 ms,
+  shell spawn 6.59 against 6.56: the syscalls cost what they cost.
+- **Load matters more than any of this.** The same binary measured 9.99 ms for
+  protocol parsing on an idle host and 18.79 ms at load average 3.5. Compare
+  columns, never absolutes across runs.
 
-  | target | clean build | rebuild after one source change |
-  |---|---|---|
-  | original | none (interpreted) | none |
-  | mirror | 2.8 s (`cargo build --release`) | 2.4 s |
-  | native | 6 m 51 s | 18 s (library objects cached) |
+### Compilation speed, honestly
 
-  The 6 m 51 s is 3 m 58 s of library interfaces plus 2 m 35 s of library
-  objects plus 18 s for the program; the compiler itself took about 4 hours to
-  bootstrap first. A 10x compilation claim cannot be tested against stage 1,
-  which is the deliberately slow reference compiler; the optimizing stages
-  (2 and up) are the ones a claim would be about, and they are not built here
-  (see `docs/11-native-build.md` §4).
+| target | clean build | rebuild after one source change |
+|---|---|---|
+| original | none (interpreted) | none |
+| mirror | 2.5 s (`cargo build --release`) | ~2.4 s |
+| native, stage 4 | **1.92 s** (7 library crates + the program, from source) | **0.27 s** |
+| native, stage 1 | 6 m 51 s | 15.9 s |
+
+Rattle's own compiler is the one that compiles the standard library from source
+on every cold build, and it does that plus the Buddy crate in under two
+seconds; `rustc` takes 2.5 s for the crate alone, with a prebuilt `std`. So for
+this project **Rattle's compilation speed is at parity with rustc, not 10x
+faster**. The "10x" figure in the toolchain's material is about the compiler
+building *itself*, and this run does show the shape of that claim: each stage
+compiles all 209 compiler crates, and each stage is faster than the one before
+because the compiler doing the work is better — stage 2 took 27 minutes to
+compile the crates (plus 13 minutes for the Cargo system image), stage 3 took
+10 minutes, stage 4 at `-O3` took 4.5 minutes. The chain from stage 2 to a
+finished stage 4 was 1 h 35 min on 4 vCPU.
 
 ### Reading the ratio column honestly
 
-A ratio below 1 means the port is faster than the original. The native column
-is below 1 on exactly one row, the edit tool, and that row is dominated by file
-I/O. Anyone reading only this table would conclude that Rattle, as built here,
-makes Buddy Code slower at computation and much faster at starting. That is the
-finding, and it is not softened anywhere in this repository.
+A ratio below 1 means the port is faster than the original. With the stage-2+
+compiler every row is at or below 1, the worst being `file write+read` at 0.93
+and `shell spawn` at 1.00, both I/O-bound and both within noise. The port is
+faster at startup by two orders of magnitude, faster at compute by 2x to 5x,
+and smaller in memory by 35x. It is also 13 tools against 78 and 12 slash
+commands against 38, which no benchmark table will tell you.
 
 ## End-to-end coding tasks (live model)
 
@@ -139,3 +164,32 @@ Reading the numbers honestly:
 Reproduce: `node bench/live_tasks.mjs` (needs network, `tests/model_proxy.mjs`,
 and `BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc`). Results land in
 `bench/live-results.json`.
+
+## End-to-end tasks with the model taken out
+
+The live run above cannot separate the binary from the network. This one can: a
+scripted model answers on loopback in microseconds, so what is left in the
+measured time is startup, protocol parsing, tool dispatch, file I/O and the loop
+itself. `node bench/fake_task_timing.mjs 5` runs the same fix-bug task five
+times per implementation, in a fresh workspace each time, and checks the file
+afterwards.
+
+| implementation | success | median wall ms | calls/run | prompt kB/run | prompt tokens/run |
+|---|---|---|---|---|---|
+| original (Node) | 5/5 | 291 | 3.0 | 46.3 | 11,295 |
+| native, stage 1 | 5/5 | 8 | 3.0 | 16.8 | 4,032 |
+| native, stage 2 | 5/5 | **4** | 3.0 | 16.8 | 4,032 |
+| mirror (rustc -O) | 5/5 | 5 | 3.0 | 16.8 | 4,032 |
+
+**With model latency removed, the Rattle build completes a three-turn coding
+task 70x faster than the Node original** (4 ms against 291 ms), and the rustc
+mirror lands in between (5 ms), which is what one expects if the port's design
+is the constant and the compiler is a small term. The same 3 model calls happen
+in every case, so the turn count is identical; the difference is the ~290 ms of
+Node startup and interpretation that the original pays on every run.
+
+This is the number that matters for a CLI: the original spends a sixth of a
+second before it does anything, the port spends one millisecond. It is also the
+number that matters least for a real session, where a model call costs hundreds
+of milliseconds: at that scale the 287 ms saved is noise, which is exactly what
+the live-model table above shows.

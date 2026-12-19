@@ -62,6 +62,17 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   with it (`/tmp` too). `sh /workspace/rustup-init.sh -y --no-modify-path
   --profile minimal --default-toolchain nightly-2026-08-15` restores the
   toolchain; `build/cargo/release/antt` survives because it is under `/workspace`.
-- `scripts/rattle-native.sh` is the build once a compiler exists:
-  library crates to `.rti`, then the program, then `rattle imports` + `cc` +
-  `rattle link` when `spawn.rt` is in the crate.
+- `scripts/rattle-native.sh` is the build, and it works: `build/native/buddy`
+  (2.4 MB) is the native binary. Stage 1 has **six steps and no `build`**:
+  `interface`, `codegen-interface`, `object --baseline`, `imports`, `link`,
+  `shims`. Library objects are cached in `build/native/libs/`, so a program
+  rebuild is 18 s and a cold build is ~7 min.
+- **Rattle has no function-to-integer cast.** `f as usize` and `f as *const ()`
+  are both refused. Hold a boxed fn pointer (`AtomicPtr<Approver>` +
+  `Box::into_raw`) or type the FFI parameter as `extern "C" fn(i32)`.
+- `--baseline` is mandatory for stage 1's `object` step: the emitted code is
+  correct and unoptimized, which is why the native column of the benchmarks is
+  4-14x slower than Node on compute while starting 95x faster.
+- Stage 2 (`compile_with_prover build/stage1/bootstrap build/stage2`) needs
+  `rustup target add x86_64-unknown-linux-musl` for `build_image`, because the
+  container's `~/.cargo` gets wiped on restart.

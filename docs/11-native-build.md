@@ -178,32 +178,86 @@ $ build/native/buddy --version
 buddy (rattle) v0.1.0-rattle
 ```
 
-### 3.4 What is still stage 1
+### 3.4 Stage 1's baseline generator
 
 Stage 1 uses the **baseline** generator: `--baseline` is mandatory for its
 `object` step, and the compiler's own usage text calls that generator "for
-bootstrapping and testing the compiler". It does not optimize. Every runtime
-number in `08-benchmarks.md` therefore measures *correct but unoptimized*
-Rattle codegen, and says so. Stage 2 (the whole compiler, with the prover) is
-building; see §4.
+bootstrapping and testing the compiler". It does not optimize, and it is 20x to
+30x slower than stage 2 on the same source (measured in `08-benchmarks.md`).
+Everything below is about getting past it.
 
-## 4. Stage 2 and the prover
+## 4. Stages 2, 3 and 4, and what they changed
 
 `compile_with_prover build/stage1/bootstrap build/stage2` uses only steps stage
 1 has, so stage 1 can build stage 2 — it does not *prove* the compiler, it
 compiles the prover into it. Stage 3 is then a dev build by stage 2, and stage 4
-is the O3 build by stage 3. The prover and the optimizing backend both live in
-stages 2 and up, so:
+is the O3 build by stage 3. All four are on this machine:
 
-- **no theorem in this repository has been checked by the Rattle prover**;
-- **no runtime number here comes from an optimizing Rattle backend**.
+| stage | built by | took | binary |
+|---|---|---|---|
+| 1 `build/stage1/bootstrap` | AnTT, from `bootstrap/steps.antt` | hours | 110 MB |
+| 2 `build/stage2/rattle` | stage 1 | 27 min + 13 min image | 134 MB |
+| 3 `build/stage3/rattle` | stage 2 | 10 min | 109 MB |
+| 4 `build/stage4/rattle` | stage 3, `-O3 --profile` | 4.5 min | 112 MB |
 
-Both limits are repeated wherever they could be mistaken for results.
+The only obstacle in the stage-2 run was `build_image`, which shells out to
+Cargo `--offline` for the `x86_64-unknown-linux-musl` system image. After the
+container reset, `~/.cargo/registry` was empty, so the image could not resolve
+`serde_json`. One `cargo fetch --target x86_64-unknown-linux-musl` in
+`build/cargo/image` fixed it, and the same script resumed:
 
-The stage-2 run needs `cargo` and the `x86_64-unknown-linux-musl` target for
-`build_image`, which builds the host image the compiler links against. On a
-container whose `~/.cargo` was wiped, the target has to be added back:
-
-```sh
-rustup target add x86_64-unknown-linux-musl
+```bash
+cd /workspace/rattle-src/rattle
+export ANTT_CACHE_DIR=$PWD/build/stage1/antt-cache JOBS=2
+source bootstrap/steps.sh
+build_image
+link build/stage1/bootstrap build/stage2 rattle --image $image
+optimize build/stage2/rattle build/stage3
+link build/stage2/rattle build/stage3 rattle --image $image
+optimize build/stage3/rattle build/stage4 -O3 --profile compiler/cli/rattle/profile.txt
+link build/stage3/rattle build/stage4 rattle --image $image
 ```
+
+### 4.1 Building the program with an optimizing compiler
+
+Stages 2 and up have a `bodies` step that stage 1 does not, and their `object`
+takes bodies and optimizes them instead of compiling source at `--baseline`.
+`scripts/rattle-native.sh` detects which compiler it was given and uses the
+right path:
+
+```bash
+scripts/rattle-native.sh --compiler /workspace/rattle-src/rattle/build/stage4/rattle
+```
+
+That is how `build/native/buddy` is built now. It is byte-identical to the
+binaries stage 2 and stage 3 produce, so `-O3` changes the compiler's speed, not
+this program's. `build/native/buddy-stage1` is the stage-1 build, kept for the
+comparison in `08-benchmarks.md`.
+
+| build | time |
+|---|---|
+| cold, seven library crates + the program, stage 4 | 1.92 s |
+| warm, the program only, stage 4 | 0.27 s |
+| warm, the program only, stage 1 | 15.9 s |
+
+### 4.2 The prover, and why this crate has no verdict
+
+Stage 2 and up contain the prover, so the verification path can be exercised.
+It refuses this crate, and it says why:
+
+```
+$ build/stage4/rattle build --crate-name buddy --output /tmp/buddy ...
+error: this step's executable has no verdict, so it needs `--unproved`
+```
+
+A verdict is what the `theorem` step writes for a crate that has contracts and
+proofs. Buddy has none: its contracts are prose in the module headers, and two
+modules (`spawn.rt`, `signals.rt`) are `extern "C"` boundaries that no theorem
+covers. So:
+
+- **no theorem in this repository has been checked by the Rattle prover**, and
+  the toolchain itself is the authority on that, not this document;
+- what the compiler *did* establish is a type check of every function, which is
+  a real property (no use-after-free, no aliasing violations in safe code) but
+  not a functional-correctness proof;
+- `specs/Lib.antt` stays empty because nothing can discharge it yet.

@@ -69,12 +69,16 @@ the diff, the repo map — and that is where verification effort belongs.
 
 | Component | What could be proved | State |
 |---|---|---|
-| `policy::decide` | a denied tool never runs; a read never asks | contracts written, not checked: stage 1 has no prover |
+| `policy::decide` | a denied tool never runs; a read never asks | contracts written, not checked: the crate has no verdict |
 | `protocol::extract_json` | on the corpus, the parsed shape matches the intent | unproved tests only |
 | `diff::apply_hunks` | applying a parsed patch to its source yields the target | unproved tests only |
 | `repomap` ranking | order is total and stable | unproved tests only |
 | everything else | nothing claimed | — |
 
-No theorem in this repository has been checked by the Rattle prover yet. The
-contracts are written; running the prover needs a stage-2 compiler, and stage 1
-is still bootstrapping on this machine (see `11-native-build.md`).
+No theorem in this repository has been checked by the Rattle prover. The
+contracts are written; the prover exists (stage 2 and up are built, see
+`11-native-build.md`), and asked to produce a proved executable it refuses:
+`error: this step's executable has no verdict, so it needs --unproved`. A
+verdict needs contracts the prover can discharge and proofs in `proofs/Lib.antt`
+for each goal, and the `extern "C"` boundary in `spawn.rt` and `signals.rt`
+means no theorem covers the executable even when every pure module has one.

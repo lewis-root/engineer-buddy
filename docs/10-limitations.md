@@ -107,13 +107,17 @@ reference pass reads every file twice and buys a hint, not a truth.
 
 ## 6. Remaining work, in order
 
-1. Let the bootstrap finish (or run it on 12 cores / 32 GiB) and fix the
-   compile errors the first real Rattle type-check reports.
-2. Run `./build.sh --test`; fix what Rattle's own test harness finds. The 102
-   tests passing under `rustc` say the logic is right, not that the code is
-   accepted by Rattle.
-3. Re-run `bench/compare.mjs` with `build/buddy` to replace the provisional
-   benchmark column with Rattle's own codegen.
+1. ~~Let the bootstrap finish and fix the compile errors~~ — done: stage 1
+   compiles the crate, two function-pointer casts were the only errors.
+2. ~~Build stage 2 and 3 and recompile the crate~~ — done: stages 2, 3 and 4
+   are built, the native column is an optimizing build, and stages 2–4 emit
+   byte-identical code for this crate. What is left is running the crate's 108
+   tests under Rattle's own harness (`test-list` + a driver); they pass under
+   `rustc`, which says the logic is right, not that Rattle's runtime agrees.
+3. Write contracts and proofs for `policy::decide` and `tools::resolve_in_root`
+   so the crate can have a verdict; today the prover refuses it with "no
+   verdict, so it needs `--unproved`", and `spawn.rt`/`signals.rt` are foreign
+   boundaries no theorem can cover.
 4. Add the functional contracts in `03-design.md` §4 one at a time, with their
    proofs, starting with `tools::resolve_in_root` and `policy::decide`.
 5. Add TLS through FFI (or ship the proxy recipe) so the default gateways work.
@@ -139,9 +143,12 @@ Not better, on the evidence available:
 
 - **Coverage.** 13 tools against ~78; 12 slash commands against 38.
 - **Reach.** No TLS means the default gateways do not work.
-- **Maturity.** The original has 1,659 tests behind it. The port has 87, run
-  under the host compiler only.
-- **Speed.** Measured, with a caveat. The host-Rust build is 5–9x faster than
-  Node on the parsing and policy paths, roughly equal on file I/O, and starts in
-  1 ms instead of 160 ms (`08-benchmarks.md`). Whether Rattle's own codegen
-  keeps that is unmeasured, because the bootstrap did not finish.
+- **Maturity.** The original has 1,659 tests behind it. The port has 108, run
+  under the host compiler only, plus the two cross-implementation suites.
+- **Speed, with one caveat that used to be fatal.** Built by stage 2 or later,
+  the native binary is 2–5x faster than Node on the parsing and policy paths
+  and within 1.1–1.45x of `rustc -O`, and starts in 0.86 ms instead of 155 ms
+  at 2.2 MB instead of 76 MB. Built by stage 1 it is 4–14x *slower* than Node
+  on those paths, because stage 1 emits baseline code. The caveat is which
+  compiler, and a user following `docs/11-native-build.md` gets the good one.
+  See `08-benchmarks.md`.

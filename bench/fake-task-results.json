@@ -1,0 +1,46 @@
+{
+  "runs": 5,
+  "task": "Fix the bug in app.js so add(2, 3) returns 5.",
+  "results": [
+    {
+      "label": "original",
+      "runs": 5,
+      "ok": 5,
+      "medianMs": 290.848704,
+      "minMs": 278.723727,
+      "callsPerRun": 3,
+      "promptBytesPerRun": 47392,
+      "promptTokensPerRun": 11295
+    },
+    {
+      "label": "native (stage 1)",
+      "runs": 5,
+      "ok": 5,
+      "medianMs": 8.101228,
+      "minMs": 7.678397,
+      "callsPerRun": 3,
+      "promptBytesPerRun": 17193,
+      "promptTokensPerRun": 4032
+    },
+    {
+      "label": "native (stage 2)",
+      "runs": 5,
+      "ok": 5,
+      "medianMs": 4.150689,
+      "minMs": 3.992668,
+      "callsPerRun": 3,
+      "promptBytesPerRun": 17193,
+      "promptTokensPerRun": 4032
+    },
+    {
+      "label": "mirror",
+      "runs": 5,
+      "ok": 5,
+      "medianMs": 4.775349,
+      "minMs": 4.045519,
+      "callsPerRun": 3,
+      "promptBytesPerRun": 17193,
+      "promptTokensPerRun": 4032
+    }
+  ]
+}

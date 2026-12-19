@@ -9,6 +9,12 @@
 #   scripts/rattle-native.sh              build build/native/buddy
 #   scripts/rattle-native.sh --clean      rebuild the libraries too
 #   scripts/rattle-native.sh --libs-only  stop after the libraries
+#   scripts/rattle-native.sh --compiler P use another compiler, e.g. build/stage4/rattle
+#
+# The stage-1 bootstrap compiler has no `bodies` step and its `object` requires
+# --baseline, so it emits unoptimized code. Stage 2 and up have `bodies`, and
+# their `object` optimizes; the script detects which one it has and uses the
+# better path. Measured: the same crate is 20-30x slower when stage 1 builds it.
 #
 # Environment: RATTLE_BIN (the compiler), RATTLE_SRC (its source tree).
 set -euo pipefail
@@ -22,16 +28,26 @@ SRC="$HERE/rattle/src"
 NAME=buddy
 
 clean=0 libs_only=0
-for arg in "$@"; do
-  case "$arg" in
+while [ $# -gt 0 ]; do
+  case "$1" in
     --clean) clean=1 ;;
     --libs-only) libs_only=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+    --compiler) shift; R="$1" ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 [ -x "$R" ] || { echo "no Rattle compiler at $R" >&2; echo "see docs/11-native-build.md" >&2; exit 2; }
+
+# Stage 2 and up compile a crate to `bodies` and optimize them in `object`;
+# stage 1 has neither and needs --baseline.
+if "$R" --help 2>&1 | grep -q '^  bodies '; then
+  optimized=1
+else
+  optimized=0
+fi
 
 order=(core os access heap global alloc std)
 declare -A below=(
@@ -62,10 +78,22 @@ for c in "${order[@]}"; do
     "$R" codegen-interface --crate-name "$c" --library-crates "$libs" "${args[@]}" \
       --output "$OUT/$c.rtc" "$LIB/$c/src/lib.rt"
   fi
+  if [ "$optimized" = 1 ] && [ ! -f "$OUT/libs/$c.bodies" ]; then
+    echo "bodies $c"
+    "$R" bodies --crate-name "$c" --library-crates "$libs" "${args[@]}" \
+      --output "$OUT/libs/$c.bodies" "$LIB/$c/src/lib.rt"
+  fi
   if [ ! -f "$OUT/libs/$c.o" ]; then
     echo "object $c"
-    "$R" object --baseline --crate-name "$c" --library-crates "$libs" "${args[@]}" \
-      --output "$OUT/libs/$c.o" "$LIB/$c/src/lib.rt"
+    if [ "$optimized" = 1 ]; then
+      ins=()
+      for d in ${below[$c]}; do ins+=("$OUT/libs/$d.bodies"); done
+      "$R" object --crate-name "$c" --library-crates "$libs" "${args[@]}" \
+        --output "$OUT/libs/$c.o" "$OUT/libs/$c.bodies" "${ins[@]}"
+    else
+      "$R" object --baseline --crate-name "$c" --library-crates "$libs" "${args[@]}" \
+        --output "$OUT/libs/$c.o" "$LIB/$c/src/lib.rt"
+    fi
   fi
 done
 if [ "$libs_only" = 1 ]; then exit 0; fi
@@ -74,8 +102,17 @@ if [ "$libs_only" = 1 ]; then exit 0; fi
 args=()
 for c in "${order[@]}"; do args+=(--interface "$OUT/$c.rti" --codegen-interface "$OUT/$c.rtc"); done
 echo "object $NAME"
-"$R" object --baseline --crate-name "$NAME" --library-crates core,os,access,heap,global,alloc,std \
-  "${args[@]}" --output "$OUT/obj/$NAME.o" "$SRC/main.rt"
+if [ "$optimized" = 1 ]; then
+  "$R" bodies --crate-name "$NAME" --library-crates core,os,access,heap,global,alloc,std \
+    "${args[@]}" --output "$OUT/obj/$NAME.bodies" "$SRC/main.rt"
+  ins=()
+  for c in "${order[@]}"; do ins+=("$OUT/libs/$c.bodies"); done
+  "$R" object --crate-name "$NAME" --library-crates core,os,access,heap,global,alloc,std \
+    "${args[@]}" --output "$OUT/obj/$NAME.o" "$OUT/obj/$NAME.bodies" "${ins[@]}"
+else
+  "$R" object --baseline --crate-name "$NAME" --library-crates core,os,access,heap,global,alloc,std \
+    "${args[@]}" --output "$OUT/obj/$NAME.o" "$SRC/main.rt"
+fi
 
 # The image carries the foreign calls (`spawn.rt`, `signals.rt`), and the link
 # takes every object.

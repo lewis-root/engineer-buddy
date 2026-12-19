@@ -45,15 +45,32 @@ release tarball, or a previous bootstrap), skip this step:
 
 ## 2. The agent
 
+Two paths, and only the first one works today.
+
+**With the stage-1 bootstrap compiler (works, and is what produced
+`build/native/buddy`):**
+
 ```bash
-cd /workspace/buddy-rattle
+scripts/rattle-native.sh              # -> build/native/buddy
+scripts/rattle-native.sh --clean      # rebuild the seven library objects too
+scripts/rattle-native.sh --libs-only  # stop after the libraries
+```
+
+Seven minutes cold, eighteen seconds warm. `11-native-build.md` §3 explains why
+the six steps are run by hand: stage 1 has no `build` step.
+
+**With a stage-2 or later compiler (not built here):**
+
+```bash
 ./build.sh                      # Bazel: proved, optimised
 ./build.sh --unproved           # the compiler directly, no proofs
 ./build.sh --test               # build, then run the crate's #[test] functions
 ```
 
-The binary lands at `build/buddy`. `RATTLE_SRC` points at the toolchain
-checkout and `OUT` at the output directory.
+That path needs the `build` step and the prover, which stage 1 does not have,
+so it could not be exercised. The binary would land at `build/buddy`.
+`RATTLE_SRC` points at the toolchain checkout and `OUT` at the output
+directory.
 
 The crate's one foreign boundary is `src/spawn.rt`: `fork`, `execve`,
 `waitpid`, `pipe`, `read`, `write`, `close`. Those functions have no contracts,
@@ -64,11 +81,11 @@ and `docs/06-verification.md` says exactly what is and is not established.
 ## 3. Run it
 
 ```bash
-build/buddy                 # REPL
-build/buddy -p "read README.md and summarise it"
-build/buddy tools           # the tool catalog
-build/buddy doctor          # probe every configured gateway
-build/buddy bench 2000      # in-process microbenchmarks, JSON on stdout
+build/native/buddy                 # REPL
+build/native/buddy -p "read README.md and summarise it"
+build/native/buddy tools           # the tool catalog
+build/native/buddy doctor          # probe every configured gateway
+build/native/buddy bench 2000      # in-process microbenchmarks, JSON on stdout
 ```
 
 Configuration is read from `./buddy.config.json`, then `~/.config/buddy/config.json`,

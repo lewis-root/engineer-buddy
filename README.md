@@ -22,14 +22,23 @@ loop, the gateway router, the permission engine, the shell policy, the tool
 layer, the diff engine, the plan model, the REPL and the CLI — and it is **not**
 complete for the integrations (TLS gateways, LSP, MCP, background shells,
 browser, containers, session store, subagents). It **compiles natively with the
-Rattle compiler**: `build/native/buddy` is a 2.4 MB binary produced by
-`build/stage1/bootstrap` with no `rustc` in the loop, and it passes the CLI
-surface suite (16/16) and the end-to-end agent loop against a scripted model
-(12/12). The compiler is **stage 1**, whose backend is the unoptimized baseline
-generator, so its runtime numbers are 4-14x slower than Node on pure computation
-while starting 95x faster; no theorem has been checked, because stage 1 has no
-prover. `docs/11-native-build.md`, `docs/10-limitations.md` and
-`docs/08-benchmarks.md` state exactly what was measured and what was not.
+Rattle compiler**: `build/native/buddy` is an 831 kB binary produced by
+`build/stage4/rattle` — the compiler's own O3 build, itself built by stage 3,
+by stage 2, by the stage-1 bootstrap — with no `rustc` in the loop. It passes
+the CLI surface suite (16/16), the end-to-end agent loop against a scripted
+model (12/12, 14/14 with the signal tests), and a three-turn coding task in
+**4 ms against the original's 291 ms** with model latency removed.
+
+On an idle host the Rattle build is 2-5x faster than Node on parsing, policy,
+globbing and diffing, within 1.1-1.45x of `rustc -O` on the same sources, 179x
+faster to start (0.86 ms against 155 ms) and 35x smaller in memory (2.2 MB
+against 76 MB); it compiles from source in 1.92 s cold, 0.27 s warm. It is also
+13 tools against 78 and 12 slash commands against 38. No theorem has been
+checked: the prover is present from stage 2 on, but this crate has no contracts
+or proofs and two `extern "C"` modules, and the compiler refuses a proved build
+with `error: this step's executable has no verdict, so it needs --unproved`.
+`docs/11-native-build.md`, `docs/10-limitations.md` and `docs/08-benchmarks.md`
+state exactly what was measured and what was not.
 
 ## Run the original
 
@@ -44,13 +53,16 @@ node --test                             # its own test suite
 ## Build and run the port
 
 ```bash
-# 1. The compiler (once; hours). See docs/11-native-build.md for the resume path.
+# 1. The compiler (once; hours, then ~1.5 h for stages 2-4).
+#    docs/11-native-build.md has the resume path and the stage-2->4 commands.
 git clone https://github.com/anthropics/rattle /workspace/rattle-src
 cd /workspace/rattle-src/rattle && ./bootstrap.sh
 
-# 2. The agent, with the stage-1 bootstrap compiler.
+# 2. The agent, with an optimizing compiler (stage 2 or later).
 cd /path/to/this/repo
-scripts/rattle-native.sh            # -> build/native/buddy (about 7 min cold, 18 s warm)
+scripts/rattle-native.sh --compiler /workspace/rattle-src/rattle/build/stage4/rattle
+#    -> build/native/buddy (1.9 s cold, 0.27 s warm)
+#    stage 1 also works, and emits unoptimized code: scripts/rattle-native.sh
 
 # 3. Talk to a plain-HTTP model.
 cp buddy.config.json .

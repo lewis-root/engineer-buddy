@@ -10,8 +10,8 @@ Rattle's sense, and this crate does not have it yet.
 | Claim | Status | What establishes it |
 |---|---|---|
 | The sources are syntactically valid Rust-subset Rattle | **Checked** | `scripts/rustc-check.sh` (host `rustc`, `cargo check --tests`, 0 errors) |
-| The sources are accepted by the *Rattle* compiler | **Not established** | the toolchain bootstrap did not finish in this environment; see §5 |
-| Memory safety, no use-after-free, no data races | **Not established** | would follow from the Rattle build; the build has not run |
+| The sources are accepted by the *Rattle* compiler | **Checked** | stage 1 compiles the crate to an object, `imports` + `cc` + `link` produce `build/native/buddy`, and it runs; see `11-native-build.md` |
+| Memory safety, no use-after-free, no data races | **Not established** | it would follow from a *proved* build; the compiler refuses one ("no verdict") |
 | 108 behavioural tests pass | **Tested** | `scripts/rustc-check.sh --test` → `108 passed; 0 failed` |
 | Functional contracts hold | **Not established** | no function carries a contract yet; `specs/Lib.antt` is an empty vocabulary |
 | The shell policy rejects the commands it claims to | **Tested**, not proven | `shell::tests`, 19 allowed shapes, 10 rejected shapes |
@@ -89,20 +89,39 @@ never seen is worse than writing none: it looks like verification and is not.
 The tests are the crate's `#[cfg(test)]` modules; the Rattle compiler runs them
 through `--tests` and `test-list`, and `rustc` runs the same functions today.
 
-## 5. Why the Rattle build has not been produced here
+## 5. The Rattle build, and where the prover stands
 
-`./bootstrap.sh` was started in this environment and reached stage 1's syntax
-pass (509 batches) before the session ended. Stage 0 (Cargo building `antt`)
-alone took 13m33s. Stage 1 is a deliberately slow compiler; stages 2–5 follow.
-This is a toolchain-bootstrap cost, not a defect in the crate.
+The build happened, twice over. Stage 1 (`build/stage1/bootstrap`) compiles the
+crate and the program links; stages 2, 3 and 4 do the same with the optimizing
+backend. So "the Rattle compiler accepts these sources" is a checked fact, not
+a hope, and it holds for both code generators.
 
-The exact commands, once the toolchain exists:
+What the build does **not** do is prove anything. Stage 1 is the compiler
+without a prover; the prover arrives in stage 2, and stage 2 is built by stage 1
+(`compile_with_prover`), then stage 3 by stage 2, then stage 4 at O3. Stages 2,
+3 and 4 are all built now, so the `theorem` step exists and the prover can be
+asked. Asked, it refuses this crate, in its own words:
 
-```bash
-cd /workspace/rattle-src/rattle && ./bootstrap.sh     # writes build/rattle
-cd /workspace/buddy-rattle && ./build.sh --unproved   # compiles src/*.rt
-./build.sh --test                                     # the 85 tests, under rattle
+```
+$ build/stage4/rattle build --crate-name buddy --output /tmp/buddy ...
+error: this step's executable has no verdict, so it needs `--unproved`
 ```
 
-The build is the moment the crate's memory-safety and totality claims become
-real. Until then this document's first table is the honest summary.
+A verdict comes from `theorem`, which needs contracts and proofs. This crate has
+none — its contracts are prose in the module headers, and `spawn.rt` and
+`signals.rt` are `extern "C"` boundaries that no theorem covers — so:
+
+- the contracts written in `rattle/src` are **unchecked text**;
+- `specs/Lib.antt` stays an empty vocabulary because nothing can discharge it;
+- the memory-safety properties in §2 are consequences of the *type system*,
+  which the compiler enforced, not results of a proof.
+
+That distinction is the whole point of this document, so it is stated plainly:
+**a program that compiles under Rattle has been type-checked, not verified.**
+
+```bash
+cd /workspace/rattle-src/rattle && ./bootstrap.sh     # stages 0-5; hours
+cd /workspace/project && scripts/rattle-native.sh \
+  --compiler /workspace/rattle-src/rattle/build/stage4/rattle   # 1.9 s cold
+node tests/e2e_loop.mjs build/native/buddy --signals  # 14/14 against the real binary
+```
