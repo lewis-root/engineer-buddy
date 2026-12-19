@@ -39,22 +39,72 @@ const langOf = (rel) => {
   return SYMBOL_PATTERNS[ext] ? ext : null;
 };
 
-/** Top-level symbol names of one file (deduped, order preserved). */
-export function extractSymbols(rel, content) {
+/**
+ * One-line signature for the map: the declaration without its body, with
+ * language keywords trimmed so `export function alpha() {` becomes `alpha()`.
+ * Capped because a map line is a hint, not a declaration dump.
+ */
+function signatureOf(line, name) {
+  let sig = String(line ?? '').trim().replace(/\s+/g, ' ');
+  sig = sig.replace(/^(?:export\s+|default\s+|async\s+|pub(?:\([^)]*\))?\s+|function\s*\*?\s*|class\s+|struct\s+|enum\s+|trait\s+|interface\s+|def\s+|fn\s+|func\s+|const\s+|let\s+|var\s+)+/, '');
+  sig = sig.replace(/;\s*$/, '').trim();
+  const open = sig.indexOf('(');
+  if (open !== -1) {
+    let depth = 0;
+    let close = -1;
+    for (let i = open; i < sig.length; i++) {
+      if (sig[i] === '(') depth++;
+      else if (sig[i] === ')' && --depth === 0) { close = i; break; }
+    }
+    if (close !== -1) {
+      let cut = close + 1;
+      // Go methods: "(s *Server) Handle()" — keep the receiver AND the call.
+      const rest = sig.slice(cut).trimStart();
+      if (sig.trimStart().startsWith('(') && /^[A-Za-z_]\w*\s*\(/.test(rest)) {
+        const open2 = sig.indexOf('(', cut);
+        let d2 = 0;
+        for (let i = open2; i < sig.length; i++) {
+          if (sig[i] === '(') d2++;
+          else if (sig[i] === ')' && --d2 === 0) { cut = i + 1; break; }
+        }
+      }
+      sig = sig.slice(0, cut);
+    }
+  }
+  const assign = sig.match(/^([A-Za-z_$][\w$]*)\s*=\s*(.*)$/);
+  if (assign) {
+    const rhs = assign[2].trim();
+    sig = /^\([^)]*\)$/.test(rhs) ? `${assign[1]}${rhs}` : assign[1];
+  }
+  if (!sig.endsWith(')')) sig = sig.replace(/\s*\{.*$/, '');
+  sig = sig.replace(/:\s*$/, '').trim();
+  if (!sig || sig === name || sig.endsWith('(')) return name;
+  return sig.length > 80 ? `${sig.slice(0, 79)}…` : sig;
+}
+
+/** Top-level symbols with signatures (deduped by name, order preserved). */
+export function extractSymbolDetails(rel, content) {
   const lang = langOf(rel);
   if (!lang) return [];
   const pats = SYMBOL_PATTERNS[lang];
   const out = [];
+  const seen = new Set();
   for (const line of String(content ?? '').split('\n').slice(0, 4000)) {
     for (const re of pats) {
       const m = re.exec(line);
-      if (m && !out.includes(m[1])) {
-        out.push(m[1]);
+      if (m && !seen.has(m[1])) {
+        seen.add(m[1]);
+        out.push({ name: m[1], signature: signatureOf(line, m[1]) });
         break;
       }
     }
   }
   return out;
+}
+
+/** Top-level symbol names of one file (deduped, order preserved). */
+export function extractSymbols(rel, content) {
+  return extractSymbolDetails(rel, content).map((s) => s.name);
 }
 
 /** Path → commit-count over the recent log (null when git is unavailable). */
@@ -116,10 +166,16 @@ export function buildRepoMap(root, { files = null, churn = undefined, maxChars =
     } catch {
       continue;
     }
-    const syms = extractSymbols(rel, content).slice(0, symbolsPerFile);
+    const syms = extractSymbolDetails(rel, content).slice(0, symbolsPerFile);
     if (!syms.length) continue;
-    const line = `${rel}: ${syms.join(', ')}`;
+    const line = `${rel}: ${syms.map((s) => s.signature).join(', ')}`;
     if (used + line.length + 1 > maxChars) {
+      // A budget too small for even one full line still deserves a hint:
+      // show the first file truncated rather than an empty map.
+      if (!lines.length && maxChars >= 24) {
+        lines.push(`${line.slice(0, maxChars - 1)}…`);
+        symbols += syms.length;
+      }
       truncated = true;
       break;
     }

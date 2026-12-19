@@ -100,7 +100,7 @@ export const SLASH_DESCRIPTIONS = {
   screen: 'Clear the screen',
   compact: 'Summarize old context to free space — /compact <instructions> focuses the summary',
   context: 'Show the context budget: what fills the window, chars + est. tokens',
-  map: 'Show the repo map (aider-style: files + top symbols, churn-ranked)',
+  map: 'Show the repo map (aider-style: files + symbol signatures, churn-ranked)',
   model: 'Pin a gateway first (e.g. /model kilo)',
   models: 'Browse the merged free-model catalogue (/models coder)',
   use: 'Pin a provider + optional model (/use blockrun nvidia/nemotron-3.5-lightning)',
@@ -1276,7 +1276,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
             ...[
               ['/compact [instructions]', 'summarize old context now; optional instructions focus the summary'],
               ['/context', 'token budget breakdown — system prompt, harness, conversation'],
-              ['/map', 'repo map — files + top symbols, ranked by git churn (aider-style)'],
+              ['/map', 'repo map — files + symbol signatures, ranked by git churn (aider-style)'],
               ['/cost', 'usage: brain calls, est. tokens, $0.00'],
               ['/stats', 'usage dashboard — per-task token ledger, gateway mix, project history'],
               ['/effort', 'low | medium | high — turn budget + reply room per task'],

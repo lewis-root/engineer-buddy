@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { extractSymbols, buildRepoMap, createRepoMapProvider, rankFiles } from '../src/agent/repomap.js';
+import { extractSymbols, extractSymbolDetails, buildRepoMap, createRepoMapProvider, rankFiles } from '../src/agent/repomap.js';
 import { createChat } from '../src/agent/chat.js';
 import { LocalScope, buildLocalTools } from '../src/tools/local.js';
 import { harnessContext, loadHarness, ensureHarness } from '../src/harness/scaffold.js';
@@ -63,6 +63,14 @@ test('repomap: symbol extraction across languages', () => {
   assert.deepEqual(extractSymbols('x.json', '{"a":1}'), []);
 });
 
+test('repomap: signatures keep parameters and trim language keywords', () => {
+  const details = extractSymbolDetails('src/a.js', JS_SAMPLE);
+  assert.deepEqual(details.map((d) => d.signature), ['alpha()', 'helper()', 'Widget', 'arrowConst()', 'indented()', 'mainThing()']);
+  assert.deepEqual(extractSymbolDetails('p/b.py', PY_SAMPLE).map((d) => d.signature), ['top_level()', 'async_fn()', 'Greeter']);
+  assert.deepEqual(extractSymbolDetails('m/c.go', GO_SAMPLE).map((d) => d.signature), ['Main()', '(s *Server) Handle()']);
+  assert.deepEqual(extractSymbolDetails('m/d.rs', RS_SAMPLE).map((d) => d.signature), ['run()', 'Config']);
+});
+
 test('repomap: build on a real temp tree — paths, symbols, caps', () => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'src'), { recursive: true });
@@ -71,8 +79,8 @@ test('repomap: build on a real temp tree — paths, symbols, caps', () => {
   fs.writeFileSync(path.join(root, 'README.md'), '# docs only');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   const m = buildRepoMap(root, { churn: null });
-  assert.ok(m.text.includes('src/alpha.js: alpha, helper, Widget, arrowConst, indented, mainThing'), m.text);
-  assert.ok(m.text.includes('src/greeter.py: top_level, async_fn, Greeter'), m.text);
+  assert.ok(m.text.includes('src/alpha.js: alpha(), helper(), Widget, arrowConst(), indented(), mainThing()'), m.text);
+  assert.ok(m.text.includes('src/greeter.py: top_level(), async_fn(), Greeter'), m.text);
   assert.ok(!m.text.includes('nested'), 'nested functions are not mapped');
   assert.ok(!m.text.includes('README'), 'docs are not mapped');
   assert.ok(!m.text.includes('package.json'), 'non-code files are not mapped');

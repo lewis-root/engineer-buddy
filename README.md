@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.77.0
+
+- **Repo map signatures.** Map lines now carry the declaration shape instead of bare names: `buildRoutingConfig(config = {}, root = process.cwd(), effortRef = null)` and `top_level()` tell the model what to pass, while constants and classes stay compact (`AUTO_COMPACT_AT`, `Widget`). Language keywords and bodies are trimmed, every signature is capped, and a budget too small for one full line still shows a truncated first file instead of an empty map.
+- **Tests.** 1,830 total · 1,821 pass · 0 fail · 9 environment skips. Coverage pins JavaScript, Python, Go and Rust signatures, the build path, and the tiny-budget fallback.
+
 ## What changed in 0.76.0
 
 - **Conversation rewind.** Before each turn Buddy captures the live history as an in-memory conversation point. `/rewind` now lists both file checkpoints and conversation points; `/rewind conv 1` returns to before the latest turn, while `/rewind 1` still restores files. The two are independent: conversation rewind does not touch files, and file rewind does not touch the conversation. Points are bounded to the last 20 turns and disappear when the process exits; saved transcripts are untouched.
