@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-19T06:49:08.240Z",
+  "generatedAt": "2026-12-19T07:05:21.730Z",
   "model": "nvidia/nemotron-3-ultra-550b",
   "loadAverage": [
-    0.01,
-    0.29,
-    0.93
+    3.66,
+    3.78,
+    2.9
   ],
   "records": [
     {
@@ -14,13 +14,13 @@
       "verifyError": "",
       "exitCode": 0,
       "signal": null,
-      "wallMs": 50890,
-      "calls": 8,
-      "promptTokens": 33774,
-      "completionTokens": 2285,
+      "wallMs": 22368,
+      "calls": 4,
+      "promptTokens": 15743,
+      "completionTokens": 298,
       "errors": 0,
-      "dir": "/tmp/buddy-live-fix-bug-avhXPW",
-      "transcriptTail": "\n● Buddy\nThe fix is applied: changed 'return a - b' to 'return a + b' in app.js. Verification: node app.js runs without error (exit 0), though no output is printed since there's no top-level code calling console.log. The function now correctly returns the sum.\n\n\n[buddy] config: /tmp/buddy-live-fix-bug-avhXPW/buddy.config.json"
+      "dir": "/tmp/buddy-live-fix-bug-ODHX00",
+      "transcriptTail": "\n● Buddy\nFixed the bug in app.js: changed return a - b; to return a + b; so that add(2, 3) now returns 5 (the sum) instead of -1.\n\n\n[buddy] config: /tmp/buddy-live-fix-bug-ODHX00/buddy.config.json"
     },
     {
       "side": "rattle",
@@ -29,13 +29,13 @@
       "verifyError": "",
       "exitCode": 0,
       "signal": null,
-      "wallMs": 23494,
+      "wallMs": 25327,
       "calls": 4,
-      "promptTokens": 5528,
-      "completionTokens": 304,
+      "promptTokens": 5660,
+      "completionTokens": 291,
       "errors": 0,
-      "dir": "/tmp/buddy-live-fix-bug-YHoaGu",
-      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nFixed the bug in app.js. Changed `return a - b;` to `return a + b;` so that `add(2, 3)` now returns `5` (the sum) instead of `-1`.\n\u001b[2m4 call(s), ~5528 tokens in / ~304 out (reported by gateway), total ~5832\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
+      "dir": "/tmp/buddy-live-fix-bug-JjDWqS",
+      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nFixed the bug in app.js. Changed `return a - b;` to `return a + b;` on line 2. Now `add(2, 3)` returns `5` (the sum) instead of `-1`.\n\u001b[2m4 call(s), ~5660 tokens in / ~291 out (reported by gateway), total ~5951\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
     },
     {
       "side": "original",
@@ -44,43 +44,43 @@
       "verifyError": "",
       "exitCode": 0,
       "signal": null,
-      "wallMs": 29097,
-      "calls": 4,
-      "promptTokens": 15782,
-      "completionTokens": 491,
-      "errors": 0,
-      "dir": "/tmp/buddy-live-add-function-ElGuFg",
-      "transcriptTail": "\n● Buddy\nAdded subtract(a, b) function to math.js, preserving add's style and ensuring no breakage.\n\n\n[buddy] config: /tmp/buddy-live-add-function-ElGuFg/buddy.config.json"
-    },
-    {
-      "side": "rattle",
-      "task": "add-function",
-      "verified": true,
-      "verifyError": "",
-      "exitCode": 0,
-      "signal": null,
-      "wallMs": 45937,
-      "calls": 4,
-      "promptTokens": 5555,
-      "completionTokens": 2331,
-      "errors": 0,
-      "dir": "/tmp/buddy-live-add-function-uLV5RA",
-      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nDone. Added `export function subtract(a, b) { return a - b; }` to math.js following the same style as `add`. Both functions are now exported.\n\u001b[2m4 call(s), ~5555 tokens in / ~2331 out (reported by gateway), total ~7886\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
-    },
-    {
-      "side": "original",
-      "task": "write-test",
-      "verified": true,
-      "verifyError": "",
-      "exitCode": 0,
-      "signal": null,
-      "wallMs": 32628,
+      "wallMs": 32642,
       "calls": 5,
-      "promptTokens": 20847,
-      "completionTokens": 1160,
+      "promptTokens": 19781,
+      "completionTokens": 644,
       "errors": 0,
-      "dir": "/tmp/buddy-live-write-test-2VplJW",
-      "transcriptTail": "\n● Buddy\nAll 8 tests pass. Created calc.test.js with node:test + node:assert covering add and mul functions, and verified it passes with node --test.\n\n\n[buddy] config: /tmp/buddy-live-write-test-2VplJW/buddy.config.json"
+      "dir": "/tmp/buddy-live-add-function-JO0N2a",
+      "transcriptTail": "\n● Buddy\nAdded subtract(a, b) to math.js following the same style as add. Both functions are now exported.\n\n\n[buddy] config: /tmp/buddy-live-add-function-JO0N2a/buddy.config.json"
+    },
+    {
+      "side": "rattle",
+      "task": "add-function",
+      "verified": true,
+      "verifyError": "",
+      "exitCode": 0,
+      "signal": null,
+      "wallMs": 25899,
+      "calls": 4,
+      "promptTokens": 5699,
+      "completionTokens": 311,
+      "errors": 0,
+      "dir": "/tmp/buddy-live-add-function-8OaEiH",
+      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nDone. Added `export function subtract(a, b) { return a - b; }` to math.js following the same style as `add`. The original `add` function is unchanged.\n\u001b[2m4 call(s), ~5699 tokens in / ~311 out (reported by gateway), total ~6010\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
+    },
+    {
+      "side": "original",
+      "task": "write-test",
+      "verified": true,
+      "verifyError": "",
+      "exitCode": 0,
+      "signal": null,
+      "wallMs": 27051,
+      "calls": 4,
+      "promptTokens": 16172,
+      "completionTokens": 554,
+      "errors": 0,
+      "dir": "/tmp/buddy-live-write-test-h7pQzY",
+      "transcriptTail": "\n● Buddy\nCreated calc.test.js with tests for both add and mul functions using node:test and node:assert. Ran node --test calc.test.js — all 2 tests pass.\n\n\n[buddy] config: /tmp/buddy-live-write-test-h7pQzY/buddy.config.json"
     },
     {
       "side": "rattle",
@@ -89,13 +89,13 @@
       "verifyError": "",
       "exitCode": 0,
       "signal": null,
-      "wallMs": 29325,
+      "wallMs": 31569,
       "calls": 4,
-      "promptTokens": 5939,
-      "completionTokens": 1624,
+      "promptTokens": 6142,
+      "completionTokens": 862,
       "errors": 0,
-      "dir": "/tmp/buddy-live-write-test-Gn1ol5",
-      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nCreated calc.test.js with tests for both add and mul functions using node:test and node:assert. All tests pass.\n\u001b[2m4 call(s), ~5939 tokens in / ~1624 out (reported by gateway), total ~7563\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
+      "dir": "/tmp/buddy-live-write-test-2P57Bm",
+      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nCreated `calc.test.js` with tests for both `add` and `mul` functions using `node:test` and `node:assert/strict`. Ran `node --test` and all 2 tests pass.\n\u001b[2m4 call(s), ~6142 tokens in / ~862 out (reported by gateway), total ~7004\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
     },
     {
       "side": "original",
@@ -104,13 +104,13 @@
       "verifyError": "",
       "exitCode": 0,
       "signal": null,
-      "wallMs": 71484,
-      "calls": 11,
-      "promptTokens": 49253,
-      "completionTokens": 875,
+      "wallMs": 52979,
+      "calls": 8,
+      "promptTokens": 33483,
+      "completionTokens": 575,
       "errors": 0,
-      "dir": "/tmp/buddy-live-rename-symbol-kubbwh",
-      "transcriptTail": "\n● Buddy\nRenamed calc to computeTotal in both total.js and total.test.js. Tests pass.\n\n\n[buddy] config: /tmp/buddy-live-rename-symbol-kubbwh/buddy.config.json"
+      "dir": "/tmp/buddy-live-rename-symbol-zOjaPd",
+      "transcriptTail": "\n● Buddy\nRenamed calc to computeTotal in both total.js and total.test.js. Tests pass.\n\n\n[buddy] config: /tmp/buddy-live-rename-symbol-zOjaPd/buddy.config.json"
     },
     {
       "side": "rattle",
@@ -119,14 +119,14 @@
       "verifyError": "",
       "exitCode": 0,
       "signal": null,
-      "wallMs": 59092,
+      "wallMs": 59101,
       "calls": 9,
-      "promptTokens": 14557,
-      "completionTokens": 571,
+      "promptTokens": 14863,
+      "completionTokens": 595,
       "errors": 0,
-      "dir": "/tmp/buddy-live-rename-symbol-x890LJ",
-      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nRenamed `calc` to `computeTotal` in both `total.js` and `total.test.js`. Tests pass.\n\u001b[2m9 call(s), ~14557 tokens in / ~571 out (reported by gateway), total ~15128\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
+      "dir": "/tmp/buddy-live-rename-symbol-BhnPox",
+      "transcriptTail": "\n\u001b[1mresult\u001b[0m\nRenamed `calc` to `computeTotal` in both `total.js` and `total.test.js`. Tests pass.\n\u001b[2m9 call(s), ~14863 tokens in / ~595 out (reported by gateway), total ~15458\u001b[0m\n\n[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
     }
   ],
-  "markdown": "\n| task | original | rattle | original s | rattle s | original tok | rattle tok |\n|---|---|---|---|---|---|---|\n| fix-bug | pass | pass | 50.9 | 23.5 | 36059 | 5832 |\n| add-function | pass | pass | 29.1 | 45.9 | 16273 | 7886 |\n| write-test | pass | pass | 32.6 | 29.3 | 22007 | 7563 |\n| rename-symbol | pass | pass | 71.5 | 59.1 | 50128 | 15128 |\n| **total** | **4/4** | **4/4** | 184.1 | 157.8 | 124467 | 36409 |\n"
+  "markdown": "\n| task | original | rattle | original s | rattle s | original tok | rattle tok |\n|---|---|---|---|---|---|---|\n| fix-bug | pass | pass | 22.4 | 25.3 | 16041 | 5951 |\n| add-function | pass | pass | 32.6 | 25.9 | 20425 | 6010 |\n| write-test | pass | pass | 27.1 | 31.6 | 16726 | 7004 |\n| rename-symbol | pass | pass | 53.0 | 59.1 | 34058 | 15458 |\n| **total** | **4/4** | **4/4** | 135.0 | 141.9 | 87250 | 34423 |\n"
 }

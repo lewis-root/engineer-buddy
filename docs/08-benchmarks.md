@@ -74,20 +74,24 @@ user actually waits for: four real coding tasks, run through both
 implementations, against the same model, in a fresh workspace each time, with
 an objective check of the result afterwards.
 
-Run: 2026-12-19T06:44Z, `node bench/live_tasks.mjs`. Model
+Run: 2026-12-19T07:05Z, `node bench/live_tasks.mjs`. Model
 `nvidia/nemotron-3-ultra-550b` via the keyless BlockRun relay, `maxSteps 12`,
 `maxTokens 2048`, `permissions.defaultMode: allow` (the original ran with
-`--yolo`, its equivalent gate). Load average at the end: 0.01 0.29 0.93.
+`--yolo`, its equivalent gate). This run used the current port: harness, skills,
+repo map and the approval gate all in place. Load average at the end: 3.66 3.78
+2.90 — the machine was busy, which inflates every wall time by an unknown
+amount and is the reason wall-time differences of a few percent mean nothing
+here.
 
 | task | original | rattle | original s | rattle s | original tok | rattle tok |
 |---|---|---|---|---|---|---|
-| fix-bug | pass | pass | 50.9 | 23.5 | 36,059 | 5,832 |
-| add-function | pass | pass | 29.1 | 45.9 | 16,273 | 7,886 |
-| write-test | pass | pass | 32.6 | 29.3 | 22,007 | 7,563 |
-| rename-symbol | pass | pass | 71.5 | 59.1 | 50,128 | 15,128 |
-| **total** | **4/4** | **4/4** | **184.1** | **157.8** | **124,467** | **36,409** |
+| fix-bug | pass | pass | 22.4 | 25.3 | 16,041 | 5,951 |
+| add-function | pass | pass | 32.6 | 25.9 | 20,425 | 6,010 |
+| write-test | pass | pass | 27.1 | 31.6 | 16,726 | 7,004 |
+| rename-symbol | pass | pass | 53.0 | 59.1 | 34,058 | 15,458 |
+| **total** | **4/4** | **4/4** | **135.0** | **141.9** | **87,250** | **34,423** |
 
-Model calls: original 28, rattle 21.
+Model calls: original 21, rattle 21 — identical turn counts this time.
 
 What each task asked for, and how "pass" was decided:
 
@@ -100,27 +104,26 @@ What each task asked for, and how "pass" was decided:
 
 Reading the numbers honestly:
 
-- **Both implementations completed every task.** Functional equivalence held on
-  this corpus; no task needed a retry on either side.
-- **The port used 3.4x fewer tokens** (36k vs 124k). That is the harness
-  difference: the original injects the full harness, a repo map, an environment
-  block and a much longer protocol preamble on every turn, and it took more
-  turns (28 vs 21). The port now injects the same harness files, so the
-  remaining gap is protocol preamble size, observation clipping and turn count.
-- **Wall time is dominated by model latency, not by either implementation.** The
-  port was faster in three of four tasks and slower in one (`add-function`,
-  45.9s vs 29.1s), which is the model thinking longer, not the binary: the port
-  made the same 4 calls in that run and still finished. A single run per task is
-  not enough to claim a speed win; repeating `fix-bug` three times gave
-  original 40.6s / 50.9s / 25.0s and rattle 20.1s / 46.3s / 22.3s — same
-  direction, wide spread.
-- **What this does not show:** nothing about Rattle's code generation (both
-  columns are the host-rustc mirror for the port), and nothing about hard
-  multi-file refactors, where the original's repo map and skills may earn their
-  token cost.
+- **Both implementations completed every task**, 4/4 each, no retries. On this
+  corpus the port is functionally equivalent, including the multi-file rename.
+- **Tokens: the port used 2.5x fewer** (34.4k vs 87.3k) with the same number of
+  model calls. The difference is prompt size, not cleverness: the original's
+  first call carries ~15.7 kB of system prompt against the port's ~5.9 kB, and
+  every later call carries the same gap. Cheaper prompts are the port's one
+  unambiguous win in this table.
+- **Wall time: the port was 5% slower in total** (141.9s vs 135.0s) and split
+  the four tasks 2-2. Both implementations are waiting on the same model; the
+  difference is model latency and machine load, not the binary. An earlier run
+  of the same script (documented in git history) had the port 14% faster. Two
+  runs pointing in opposite directions is the honest summary: **no measurable
+  wall-time difference**.
+- **What this does not show:** nothing about Rattle's code generation (the
+  port's column is the host-rustc mirror), and nothing about long multi-file
+  refactors where prompt size stops mattering and planning quality dominates.
 
 Reproduce: `node bench/live_tasks.mjs` (needs network, `tests/model_proxy.mjs`,
-and `BUDDY_RATTLE_BIN`). Results land in `bench/live-results.json`.
+and `BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc`). Results land in
+`bench/live-results.json`.
 
 ## Raw reports
 
