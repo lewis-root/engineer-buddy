@@ -16,6 +16,7 @@ Requires Node.js **>= 20** and `git`. No `npm install`, no account, no key.
 git clone https://github.com/lewiseinstein15-Tech/engineer-buddy.git
 cd engineer-buddy
 node src/index.js doctor     # prove the keyless brain chain works
+node src/index.js doctor --brain   # local gateway budget, no network
 node src/index.js            # start a session
 npm link                     # optional: `buddy` on PATH
 ```
@@ -69,19 +70,30 @@ The run wrote the implementation, wrote a `node:test` suite, ran it through the 
 
 ```bash
 buddy benchmark
+buddy benchmark --resume   # reuse PASS rows, rerun only the gaps
 ```
 
 `7/7` scored dimensions: **research** (fetchable citation), **reason** (plans first and carries a why), **build** (spec implemented and tests green), **recover** (SIGKILL mid-write, checkpoint recovered), **verify** (a false premise caught and corrected), **capabilities** (Buddy drives Buddy over MCP), and **evidence** (artifacts audited on disk). A missing capability is a **SKIP with a reason**, never a fake pass. Free-tier gateways are volatile; when the chain is exhausted, the affected dimension is a SKIP with the gateway error attached.
 
 ### The suite
 
-![The full test suite: 1,796 passing, 0 failing](docs/screenshots/tests.png)
+![The full test suite: 1,804 passing, 0 failing](docs/screenshots/tests.png)
 
 ```bash
 npm run test:ci
 ```
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
+
+## What changed in 0.70.0
+
+This release makes the brain honest about its own budget and makes a failed run resumable.
+
+- **Local budget dashboard.** `buddy doctor --brain` shows every gateway’s observed rpm/rph/rpd use, remaining documented room, circuit state and last error without making a network call. `doctor --json` now carries the same `brain` rows for scripts. A 429 always outranks the local counter: the dashboard never claims a parked gateway is ready.
+- **Gateway alias repair.** Pollinations rotates free model names faster than its catalogue. Every historical spelling (`openai-fast`, `openai/gpt-6-luna:classic`, `gpt-6-luna-classic`) now normalizes to the live `openai` Classic model, so a stale catalogue row cannot turn a healthy gateway into a `400`.
+- **Multi-line paste.** Bracketed paste now keeps line breaks as a multi-line draft instead of flattening a pasted code block into one line. A paste never submits; only Enter does.
+- **Resumable benchmark.** `buddy benchmark --resume` loads the latest scorecard, reuses PASS rows, copies their evidence into the new benchmark directory (so the evidence audit stays contained), and reruns only SKIP/FAIL dimensions. `--from DIR` picks a specific prior run; `--rerun` forces every selected dimension again.
+- **Tests.** The suite is now **1,804 pass · 0 fail · 8 skip**, including budget/429, alias normalization, multiline paste and resume/evidence-copy regressions.
 
 ## What changed in 0.69.9
 

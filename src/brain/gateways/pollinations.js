@@ -16,6 +16,17 @@ const STREAM_IDLE_MS = 45000;
 // gateways.pollinations.ctxLimit in buddy.config.json.
 const DEFAULT_CTX_LIMIT = 4000;
 
+// The anonymous tier rotates aliases faster than the catalogue can follow.
+// `openai`, `openai-fast` and the GPT-6 Luna id all resolve to the same free
+// Classic model today; normalize every historical spelling to `openai` so a
+// stale catalogue row cannot turn a healthy gateway into a 400.
+const FREE_ALIASES = new Set(['openai', 'openai-fast', 'openai/gpt-6-luna:classic', 'gpt-6-luna-classic']);
+
+export function normalizePollinationsModel(model) {
+  const m = String(model || '').trim();
+  return FREE_ALIASES.has(m) || /gpt-6-luna/i.test(m) ? 'openai' : (m || 'openai');
+}
+
 export function createPollinationsGateway(cfg, timeouts) {
   const models = Array.isArray(cfg.models) && cfg.models.length ? cfg.models : ['openai'];
   return {
@@ -23,7 +34,7 @@ export function createPollinationsGateway(cfg, timeouts) {
     ctxLimit: gwCtxLimit(cfg, DEFAULT_CTX_LIMIT),
     vision: cfg.vision !== false,
     async chat(messages, { maxTokens = 2048, temperature = 0.2, timeoutMs = timeouts.chatMs, model, onDelta = null } = {}) {
-      const m = model || models[0];
+      const m = normalizePollinationsModel(model || models[0]);
       const wantsStream = typeof onDelta === 'function';
       let res, aborter;
       try {

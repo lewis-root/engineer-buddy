@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { charWidth, strWidth, wrapContent, applyKey, filterCommands, buildFrame, layoutFrame, createInputBox } from '../src/terminal/inputbox.js';
+import { charWidth, strWidth, wrapContent, applyKey, filterCommands, buildFrame, layoutFrame, createInputBox, normalizePaste } from '../src/terminal/inputbox.js';
 
 test('charWidth: CJK ideographs are double width', () => {
   assert.equal(charWidth('中'), 2);
@@ -36,6 +36,14 @@ test('wrapContent: hard-breaks overlong single words', () => {
 
 test('wrapContent: keeps multiple source lines', () => {
   assert.deepEqual(wrapContent('a\n\nb', 10), ['a', '', 'b']);
+});
+
+test('normalizePaste: bracketed paste keeps newlines and never submits', () => {
+  assert.equal(normalizePaste('\x1b[200~one\ntwo\r\nthree\x1b[201~'), 'one\ntwo\nthree');
+  assert.equal(normalizePaste('\x1b[200~\x1b[31mred\x1b[0m\x1b[201~'), 'red');
+  assert.equal(normalizePaste('\x1b[200~\x1b[201~'), '');
+  assert.equal(normalizePaste('plain'), null);
+  assert.equal(normalizePaste(null), null);
 });
 
 test('applyKey: plain characters insert', () => {

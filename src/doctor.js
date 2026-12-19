@@ -149,6 +149,40 @@ export async function runDoctorChecks(root, { ollamaEnabled = false, ollamaUrl =
   return out;
 }
 
+/**
+ * Render the local gateway budget. No network: this is what Buddy observed,
+ * not a claim about a provider's server-side balance. A 429 always wins.
+ */
+export function renderBrainBudget(rows) {
+  const lines = ['Engineer Buddy — local gateway budget (observed; 429 always wins):', ''];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const b = row?.budget || {};
+    const q = b.quota || {};
+    const u = b.used || {};
+    const used = [];
+    if (q.rpm) used.push(`${u.rpm ?? 0}/${q.rpm} rpm`);
+    if (q.rph) used.push(`${u.rph ?? 0}/${q.rph} rph`);
+    if (q.rpd) used.push(`${u.rpd ?? 0}/${q.rpd} rpd`);
+    if (q.tpm) used.push(`${u.tpm ?? 0}/${q.tpm} tpm`);
+    if (q.tpd) used.push(`${u.tpd ?? 0}/${q.tpd} tpd`);
+    if (q.monthlyCalls) used.push(`${u.monthlyCalls ?? 0}/${q.monthlyCalls} monthly`);
+    const state = row.circuitOpen
+      ? `circuit open ${row.openForSecs || 0}s`
+      : b.exhausted
+        ? `exhausted: ${b.reason || 'local quota reached'}`
+        : 'ready';
+    const last = b.lastError
+      ? `last error: ${String(b.lastError).slice(0, 90)}`
+      : b.lastModel
+        ? `last model: ${b.lastModel}`
+        : 'no requests observed yet';
+    lines.push(`  ${String(row.name || '?').padEnd(13)} ${(used.join(' · ') || 'no documented local ceiling').padEnd(38)} ${state}`);
+    lines.push(`  ${' '.repeat(13)} ${last}`);
+  }
+  if (!Array.isArray(rows) || !rows.length) lines.push('  no gateways configured — check buddy.config.json');
+  return lines.join('\n');
+}
+
 /** Render the checks as doctor's workspace section. */
 export function renderDoctorChecks(checks) {
   const icon = { ok: '[ ok]', info: '[info]', warn: '[warn]', fail: '[FAIL]' };

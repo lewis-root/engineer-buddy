@@ -44,6 +44,14 @@ export { charWidth, strWidth, wrapContent };
 
 // ── Pure helpers (unit-tested) ───────────────────────────────────────────────
 
+/** Unwrap one bracketed-paste sequence into a draft string. Newlines stay
+ *  newlines (multi-line drafts are supported); a paste never submits. */
+export function normalizePaste(sequence) {
+  const m = /^\x1b\[200~([\s\S]*)\x1b\[201~\s*$/.exec(String(sequence ?? ''));
+  if (!m) return null;
+  return m[1].replace(/\r\n|\r/g, '\n').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+}
+
 // Key reducer: maps a keypress to an editing action (pure, unit-tested).
 // key: { name?, ctrl?, meta?, sequence? } — the node keypress event shape.
 // ctx: { paletteOpen?, questionMode?, lastEscapeAt?, now? } — switches ↑/↓
@@ -594,10 +602,10 @@ export function createInputBox({
       redraw();
       return;
     }
-    // bracketed paste → unwrap and insert as one line
-    const pm = /^\x1b\[200~([\s\S]*)\x1b\[201~\s*$/.exec(String(key.sequence ?? ''));
-    if (pm) {
-      const payload = pm[1].replace(/\r\n|\r|\n/g, ' ').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+    // bracketed paste → insert verbatim; newlines become a multi-line draft,
+    // never a submit (the terminal sends the whole paste as one sequence).
+    const payload = normalizePaste(key.sequence);
+    if (payload !== null) {
       if (payload) insertText(payload);
       redraw();
       return;

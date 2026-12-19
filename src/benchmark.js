@@ -594,13 +594,57 @@ export function scorecardText(results, { passed, failed, skipped, score, benchDi
   }
   lines.push('');
   const scored = rs.length - skipped;
-  lines.push(`score: ${passed}/${scored} scored dimensions passed${skipped ? ` · ${skipped} skipped honestly (${fast ? 'fast mode' : 'brain unreachable'}${brain && brain.reason ? ': ' + truncate(String(brain.reason), 60) : ''})` : ''}`);
+  const skipWhy = fast ? 'fast mode' : (brain && brain.ok ? 'brain exhausted mid-run' : 'brain unreachable');
+  lines.push(`score: ${passed}/${scored} scored dimensions passed${skipped ? ` · ${skipped} skipped honestly (${skipWhy}${brain && brain.reason ? ': ' + truncate(String(brain.reason), 60) : ''})` : ''}`);
   lines.push(`evidence: ${benchDir}`);
   return lines.join('\n');
 }
 
+/** Latest scorecard directory under `.buddy/benchmark`, or null. */
+export function latestBenchmarkDir(root) {
+  const base = path.join(root, '.buddy', 'benchmark');
+  let names = [];
+  try { names = fs.readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return null; }
+  const dirs = names
+    .map((name) => path.join(base, name))
+    .filter((dir) => fs.existsSync(path.join(dir, 'scorecard.json')))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  return dirs[0] || null;
+}
+
+function readPriorScorecard(from) {
+  if (!from) return null;
+  const file = fs.existsSync(from) && fs.statSync(from).isDirectory() ? path.join(from, 'scorecard.json') : from;
+  try {
+    const card = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!card || !Array.isArray(card.results)) return null;
+    return { dir: path.dirname(file), card };
+  } catch { return null; }
+}
+
+/** Copy a prior PASS's artifacts into the new bench dir so the evidence audit
+ *  stays contained. Returns [] when the prior claim cannot be backed. */
+function carryEvidence(result, fromDir, toDir) {
+  const out = [];
+  for (const src of result?.evidence || []) {
+    let rel;
+    try { rel = path.relative(fromDir, src); } catch { continue; }
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const dest = path.join(toDir, rel);
+    try {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+      out.push(dest);
+    } catch { /* missing/unreadable prior artifact — the caller reruns */ }
+  }
+  return out;
+}
+
 /** Run the benchmark. Never throws; every dimension degrades honestly.
- *  `opts.runners` overrides dimension runners (offline tests inject fakes). */
+ *  `opts.runners` overrides dimension runners (offline tests inject fakes).
+ *  `opts.resume` reuses PASS rows from the latest scorecard (or opts.resumeFrom)
+ *  and reruns only what was skipped/failed; `opts.rerun` forces every selected
+ *  dimension again. The evidence dimension always reruns on resume. */
 export async function runBenchmark(opts = {}) {
   const root = opts.root === undefined ? process.cwd() : opts.root; // null/42/'': throw honestly — never silently fall back to cwd
   if (typeof root !== 'string' || !root.trim()) {
@@ -609,8 +653,8 @@ export async function runBenchmark(opts = {}) {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`benchmark root is not a directory: ${truncate(String(root), 120)}`);
   }
-  const selection = Array.isArray(opts.dims) && opts.dims.length ? opts.dims : [...DIM_IDS];
-  const unknownSel = selection.filter((id) => !DIM_IDS.has(id));
+  const requested = Array.isArray(opts.dims) && opts.dims.length ? opts.dims : [...DIM_IDS];
+  const unknownSel = requested.filter((id) => !DIM_IDS.has(id));
   if (unknownSel.length) {
     throw new Error(`unknown dimension(s) in selection: ${unknownSel.map((s) => truncate(String(s), 24)).join(', ')} — known: ${[...DIM_IDS].join(', ')}`);
   }
@@ -618,11 +662,23 @@ export async function runBenchmark(opts = {}) {
   const probeBrain = opts.probeBrain || probeBrainDefault;
   const runners = { ...RUNNERS, ...(opts.runners || {}) };
   const config = opts.config || null;
+  const prior = opts.resume ? readPriorScorecard(opts.resumeFrom || latestBenchmarkDir(root)) : null;
+  // Resume keeps the prior scorecard's dimensions, even when --dim names only
+  // the failed/skipped one: the result is a complete contract, not a fragment.
+  const finalIds = prior
+    ? DIMENSIONS.map((d) => d.id).filter((id) => requested.includes(id) || prior.card.results.some((r) => r.id === id))
+    : requested;
+  const priorById = new Map((prior?.card.results || []).map((r) => [r.id, r]));
   const benchDir = path.join(root, '.buddy', 'benchmark', stamp());
   fs.mkdirSync(benchDir, { recursive: true });
   const results = [];
-  let brain = null;
-  const needsBrain = !fast && selection.some((id) => DIMENSIONS.find((d) => d.id === id)?.kind === 'live');
+  const runIds = new Set();
+  for (const id of finalIds) {
+    const old = priorById.get(id);
+    if (opts.rerun || !old || old.status !== 'PASS' || id === 'evidence') runIds.add(id);
+  }
+  let brain = prior?.card.brain || null;
+  const needsBrain = !fast && [...runIds].some((id) => DIMENSIONS.find((d) => d.id === id)?.kind === 'live');
   if (needsBrain) {
     try {
       brain = await probeBrain(config);
@@ -631,7 +687,15 @@ export async function runBenchmark(opts = {}) {
       brain = { ok: false, reason: `brain probe threw: ${truncate(String(e?.message || e), 120)}` };
     }
   }
-  for (const dim of DIMENSIONS.filter((d) => selection.includes(d.id))) {
+  for (const dim of DIMENSIONS.filter((d) => finalIds.includes(d.id))) {
+    const old = priorById.get(dim.id);
+    if (old && old.status === 'PASS' && !runIds.has(dim.id)) {
+      const copied = carryEvidence(old, prior.dir, benchDir);
+      if (copied.length) {
+        results.push({ ...old, evidence: copied, resumedFrom: prior.dir });
+        continue;
+      }
+    }
     if (dim.kind === 'live' && (fast || (brain && !brain.ok))) {
       results.push({
         id: dim.id, title: dim.title, kind: dim.kind, status: 'SKIP',
@@ -655,7 +719,8 @@ export async function runBenchmark(opts = {}) {
   const skipped = results.filter((r) => r.status === 'SKIP').length;
   const scored = passed + failed;
   const score = scored ? passed / scored : null;
-  fs.writeFileSync(path.join(benchDir, 'scorecard.json'), JSON.stringify({ at: new Date().toISOString(), version: BUDDY_VERSION, fast, whyContract: true, brain, passed, failed, skipped, score, results }, null, 2), 'utf8');
+  const resumedFrom = prior?.dir || null;
+  fs.writeFileSync(path.join(benchDir, 'scorecard.json'), JSON.stringify({ at: new Date().toISOString(), version: BUDDY_VERSION, fast, whyContract: true, brain, resumedFrom, passed, failed, skipped, score, results }, null, 2), 'utf8');
   fs.writeFileSync(path.join(benchDir, 'summary.md'), scorecardText(results, { passed, failed, skipped, score, benchDir, fast, brain }) + '\n', 'utf8');
-  return { benchDir, results, passed, failed, skipped, score, brain };
+  return { benchDir, results, passed, failed, skipped, score, brain, resumedFrom };
 }

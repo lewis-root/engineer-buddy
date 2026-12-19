@@ -376,4 +376,12 @@ export class GatewayRouter {
       };
     });
   }
+
+  /** Local budget + circuit state for every configured gateway. */
+  budgetSnapshot() {
+    return this.healthSnapshot().map((h) => ({
+      ...h,
+      budget: this.usage?.budget(h.name, this._quotaOf(h.name)) || null,
+    }));
+  }
 }

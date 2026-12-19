@@ -180,6 +180,41 @@ export class UsageTracker {
     return null;
   }
 
+  /**
+   * One provider's local budget for a doctor/dashboard row. This is what Buddy
+   * has OBSERVED, never a claim about the provider's server-side balance:
+   * documented ceilings are local floors, and a 429 parks the row regardless.
+   */
+  budget(provider, quota = {}, at = this.now()) {
+    const e = this._entry(provider);
+    this._roll(e, at);
+    const rateLimitedForSecs = e.rateLimitedUntil && at < e.rateLimitedUntil
+      ? Math.max(1, Math.ceil((e.rateLimitedUntil - at) / 1000))
+      : 0;
+    return {
+      provider,
+      quota: { ...quota },
+      used: {
+        rpm: e.minuteRequests,
+        rph: e.hourRequests,
+        rpd: e.dayRequests,
+        tpm: e.minuteTokens,
+        tpd: e.dayTokens,
+        monthlyCalls: e.monthCalls,
+      },
+      remaining: this.remaining(provider, quota, at),
+      exhausted: !this.canAttempt(provider, quota, at),
+      reason: this.exhaustedReason(provider, quota, at),
+      rateLimitedForSecs,
+      lastError: e.lastError || '',
+      lastErrorCode: e.lastErrorCode || '',
+      lastErrorAt: e.lastErrorAt || '',
+      lastUsedAt: e.lastUsedAt || '',
+      lastSuccessAt: e.lastSuccessAt || '',
+      lastModel: e.lastModel || '',
+    };
+  }
+
   /** Remaining local budget. null means "not tracked / no documented limit". */
   remaining(provider, quota = {}, at = this.now()) {
     const e = this._entry(provider);

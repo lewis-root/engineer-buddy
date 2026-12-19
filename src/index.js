@@ -19,7 +19,7 @@
 // non-blocking citizen and must never break CI), 2 = usage/config error.
 import { loadConfig } from './config.js';
 import { buildRouter } from './brain/index.js';
-import { runDoctorChecks, renderDoctorChecks } from './doctor.js';
+import { runDoctorChecks, renderDoctorChecks, renderBrainBudget } from './doctor.js';
 import { GitHubClient } from './tools/github.js';
 import { LocalRepo } from './tools/repo.js';
 import { runPrReview } from './skills/pr-reviewer.js';
@@ -125,7 +125,9 @@ GitHub skills (CI):
   engineer-buddy dep-audit     --repo OWNER/NAME [--dry-run] --repo-dir PATH
   engineer-buddy triage        --repo OWNER/NAME --issue N [--dry-run] [--repo-dir PATH]
   engineer-buddy release-notes --repo OWNER/NAME [--since TAG] [--dry-run] [--post-issue N]
-  engineer-buddy doctor [--json] [--dir PATH]
+  engineer-buddy doctor [--json] [--brain] [--dir PATH]
+                                        probe every gateway; --brain prints the
+                                        observed local budget without a network call
   engineer-buddy providers [list|show|enable|disable|key|clear-key|verify|probe]
                                         unified free-inference registry: status, auth,
                                         quotas, models, live probes; keys go in on
@@ -136,7 +138,7 @@ GitHub skills (CI):
   engineer-buddy discover [--apply] [--json]     read public free-model catalogues;
                                         --apply writes UNVERIFIED entries only
   engineer-buddy ask "prompt"
-  engineer-buddy benchmark [--dim a,b] [--fast] [--list]   run THE CONTRACT's seven
+  engineer-buddy benchmark [--dim a,b] [--fast] [--resume]   run THE CONTRACT's seven
                                         dimensions as real scored exercises with
                                         evidence artifacts (.buddy/benchmark/); live
                                         dimensions degrade to honest SKIP offline
@@ -352,10 +354,19 @@ async function cmdReleaseNotes(argv) {
 }
 
 async function cmdDoctor(argv) {
-  const { values } = parseArgs({ args: argv, options: { config: { type: 'string' }, json: { type: 'boolean', default: false }, dir: { type: 'string' } } });
+  const { values } = parseArgs({ args: argv, options: { config: { type: 'string' }, json: { type: 'boolean', default: false }, dir: { type: 'string' }, brain: { type: 'boolean', default: false } } });
   const cfg = loadConfig({ file: values.config });
   const root = path.resolve(values.dir || process.cwd());
   const router = buildRouter(cfg);
+  if (values.brain) {
+    const brain = router.budgetSnapshot();
+    if (values.json) {
+      console.log(JSON.stringify({ ok: true, generatedAt: new Date().toISOString(), root, brain }, null, 2));
+    } else {
+      console.error(renderBrainBudget(brain));
+    }
+    return 0;
+  }
   if (!values.json) console.error(`Engineer Buddy doctor — probing ${router.order.length} keyless gateways…\n`);
   const rows = [];
   for (const name of router.order) {
@@ -408,6 +419,7 @@ async function cmdDoctor(argv) {
       generatedAt: new Date().toISOString(),
       root,
       gateways: rows,
+      brain: router.budgetSnapshot(),
       workspace: checks,
       runtime,
     }, null, 2));
@@ -693,6 +705,9 @@ async function cmdBenchmark(argv) {
       dim: { type: 'string' },
       fast: { type: 'boolean', default: false },
       list: { type: 'boolean', default: false },
+      resume: { type: 'boolean', default: false },
+      rerun: { type: 'boolean', default: false },
+      from: { type: 'string' },
       config: { type: 'string' },
     },
     allowPositionals: false,
@@ -703,7 +718,7 @@ async function cmdBenchmark(argv) {
     for (const d of DIMENSIONS) {
       console.error(`  ${d.title.padEnd(14)} ${d.kind.padEnd(10)} ${d.rubric}`);
     }
-    console.error('\nusage: buddy benchmark [--dim research,reason,...] [--fast] — live dimensions need a reachable keyless brain; they SKIP honestly otherwise.');
+    console.error('\nusage: buddy benchmark [--dim research,reason,...] [--fast] [--resume [--from DIR] [--rerun]] — live dimensions need a reachable keyless brain; they SKIP honestly otherwise. --resume reuses PASS rows from the latest scorecard and reruns only SKIP/FAIL rows.');
     return 0;
   }
   const sel = parseDimList(values.dim);
@@ -714,7 +729,7 @@ async function cmdBenchmark(argv) {
   const root = values.dir ? path.resolve(values.dir) : process.cwd();
   let out;
   try {
-    out = await runBenchmark({ root, dims: sel.dims, fast: Boolean(values.fast), config: values.config || null });
+    out = await runBenchmark({ root, dims: sel.dims, fast: Boolean(values.fast), resume: Boolean(values.resume), resumeFrom: values.from || null, rerun: Boolean(values.rerun), config: values.config || null });
   } catch (e) {
     console.error(`buddy: benchmark failed honestly — ${e?.message || e}`);
     return 2;
