@@ -214,7 +214,7 @@ fn churn_of(churn: &[(String, usize)], file: &str) -> usize {
 /// Files ranked by churn (most-changed first), then alphabetically.
 pub fn rank(files: &[String], churn: &[(String, usize)]) -> Vec<String> {
     let mut ranked = files.to_vec();
-    ranked.sort_by(|left, right| {
+    ranked.sort_unstable_by(|left, right| {
         churn_of(churn, right)
             .cmp(&churn_of(churn, left))
             .then_with(|| left.cmp(right))

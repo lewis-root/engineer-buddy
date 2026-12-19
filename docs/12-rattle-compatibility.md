@@ -1,0 +1,75 @@
+# What the Rattle compiler accepts, against what the port uses
+
+Two questions are answered here, and they are not the same:
+
+1. Does the port cover the original's features? That is `09-compatibility.md`.
+2. Can the Rattle *compiler* build that port? (This page.)
+
+Status marks: **works** = checked against the compiler's library or source;
+**absent** = the library has no such API and the port must change; **unknown** =
+not yet tested against a working compiler.
+
+## Language
+
+| Feature | Status | Note |
+|---|---|---|
+| `#![dialect(Rust)]` | works | the port is written in this dialect; `?`, closures, `impl Trait`, `match`, iterators, `unsafe` |
+| `#[derive(Clone, Copy, Default, Drop, Eq, Hash, Ord, PartialEq, PartialOrd)]` | works | built into the compiler (`resolve/src/macros.rt`) |
+| `#[derive(Debug)]` | works | a macro derive in `std` |
+| `static X: AtomicUsize = AtomicUsize::new(0)` | works, with `const_eval` | `approval.rt` uses it |
+| `unsafe extern "C" { fn ..; }` | works | needs an image built with `cc`; see `11-native-build.md` |
+| `static mut`, `union`, `#[repr(packed)]`, `#[repr(C)]` enums, `asm!`, `core::arch` | **absent** | the port uses none of them |
+| statics inside `extern` blocks, `#[link]`, `GlobalAlloc` | **absent** | the port uses none |
+| proc macros, build scripts, a package manager | **absent** | the port has a hand-written `build.sh` and no proc macros |
+
+## Standard library, as the port uses it
+
+| API | Status |
+|---|---|
+| `fs::read_to_string`, `fs::write`, `fs::create_dir_all`, `fs::remove_dir_all`, `fs::remove_file`, `fs::read_dir`, `fs::metadata`, `fs::exists` | works |
+| `env::args`, `env::var`, `env::temp_dir`, `fs::current_dir`, `fs::set_current_dir` | works |
+| `io::stdin`, `BufRead::read_line`, `io::stdout().write_all`, `io::Error` | works |
+| `net::TcpStream::connect` | works (`net/tcp.rt`) |
+| `collections::HashMap` with `entry().or_insert_with` | works |
+| `time::Instant`, `thread`, `sync::Mutex`, `sync::atomic::*` | works |
+| `str::split`, `split_ascii_whitespace`, `split_once`, `trim`, `starts_with`, `ends_with`, `find`, `rfind`, `parse`, `chars`, `lines`, `strip_prefix` | works |
+| `Iterator`: `map`, `filter`, `filter_map`, `enumerate`, `take`, `skip`, `rev`, `find`, `position`, `fold`, `any`, `all`, `collect`, `sum`, `min`, `max`, `zip`, `chain`, `flat_map`, `step_by` | works |
+| `[T]::sort_unstable_by`, `[&str]::join` | works |
+| `String::from_utf8_lossy` | works |
+| `str::split_whitespace` | **absent** (only `split_ascii_whitespace`) — the port now uses the ASCII form in 2 places |
+| `[T]::sort_by` | **absent** (only `sort_unstable_by`) — the port uses `sort_unstable_by` |
+| `std::process::Command`, `std::process::Child`, `wait` | **absent** — the library "can't start a process" |
+| `std::os::unix::*` process extensions | **absent** |
+| `fs::File` + `BufReader` over a file | unknown — `std/src/fs/file.rt` exists, the reading traits are not yet checked |
+| `env::set_var` | unknown — `env::var` and `var_os` exist; mutation is not in `env.rt` |
+
+## The one architectural consequence
+
+The shell tool is the heart of a coding agent: every `bash` call, every test
+run, every `git` command goes through it. Rattle's library has no way to start a
+process, so the port does what the language's own documentation describes for
+this case: it declares the system calls it needs in one `extern "C"` module,
+`rattle/src/spawn.rt` (`fork`, `execve`, `dup2`, `pipe`, `poll`, `waitpid`,
+`kill`, `read`, `write`, `close`, `_exit`), and everything above it — timeouts,
+output caps, the approval gate, the digest the model sees — stays in Rattle.
+
+The cost is documented by the compiler's own docs, not by me: "A program that
+calls a foreign function takes its contract as an axiom, and no theorem covers
+its executable." So Buddy Code's *binary* cannot be a proved executable, no
+matter how much of it is Rattle. Its pure subsystems can still carry contracts
+and be checked — the protocol parser, the permission policy, the glob matcher,
+the diff, the repo map — and that is where verification effort belongs.
+
+## Verification, honestly
+
+| Component | What could be proved | State |
+|---|---|---|
+| `policy::decide` | a denied tool never runs; a read never asks | contracts written, not yet checked by the prover |
+| `protocol::extract_json` | on the corpus, the parsed shape matches the intent | unproved tests only |
+| `diff::apply_hunks` | applying a parsed patch to its source yields the target | unproved tests only |
+| `repomap` ranking | order is total and stable | unproved tests only |
+| everything else | nothing claimed | — |
+
+No theorem in this repository has been checked by the Rattle prover yet. The
+contracts are written; running the prover needs a stage-2 compiler, and stage 1
+is still bootstrapping on this machine (see `11-native-build.md`).

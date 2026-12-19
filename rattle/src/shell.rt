@@ -55,7 +55,7 @@ const BUILD_SUBCOMMANDS: &[(&str, &[&str])] = &[
 
 /// Normalise whitespace so `npm   test` matches `npm test`.
 pub fn normalize(command: &str) -> String {
-    command.split_whitespace().collect::<Vec<&str>>().join(" ")
+    command.split_ascii_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
 /// Why a command is refused, or `None` when it may run. The verdict and the

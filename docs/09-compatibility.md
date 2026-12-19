@@ -219,6 +219,9 @@ check the rest.
 | Policy/safety | 9 | 1 | 3 |
 | Persistence | 0 | 1 | 4 |
 
+Whether the *Rattle compiler* accepts this port is a different question,
+answered in [12-rattle-compatibility.md](12-rattle-compatibility.md).
+
 The pattern is consistent: the **deterministic core** is ported and tested; the
 **integrations and the presentation layer** are not. That is a scope decision,
 not a limitation of Rattle, except where the table says *Blocked* (TLS).

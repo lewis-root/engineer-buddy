@@ -69,7 +69,7 @@ pub fn parse_slash(input: &str) -> Option<Slash> {
     if !trimmed.starts_with('/') {
         return None;
     }
-    let name = crate::text::ascii_lower(trimmed[1..].split_whitespace().next().unwrap_or(""));
+    let name = crate::text::ascii_lower(trimmed[1..].split_ascii_whitespace().next().unwrap_or(""));
     Some(match name.as_str() {
         "help" | "h" | "?" => Slash::Help,
         "version" => Slash::Version,
