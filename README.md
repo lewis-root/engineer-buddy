@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.72.0
+
+- **`@` file completion in the composer.** Typing `@` now opens a fuzzy file list above the input; ↑/↓ selects and Tab accepts. The list only offers paths that `expandMentions` could actually attach — secrets, agent-denied paths and dot-directories stay out — and the walk is cached for five seconds so typing does not re-scan the tree on every repaint.
+- **Tests.** 1,824 total · 1,815 pass · 0 fail · 9 environment skips. Completion is covered for ranking, prefix matching, secret exclusion and the empty-result case.
+
 ## What changed in 0.71.1
 
 - **Composer stays visible on narrow terminals.** The input frame now scales down to 12 columns instead of assuming 20, and each input row is clipped before padding so the closing `│` survives. Before this, a terminal at 12–19 columns reflowed the box across extra rows and the right border could be eaten by the final truncation; the caret still parked inside the prompt row. A width-only resize now repaints the shorter new frame at the bottom of the reflowed region instead of jumping to the top with blank rows below. The regression matrix now covers 12, 15 and 18 columns alongside the existing widths, and a renderer test pins the bottom-anchored shrink.

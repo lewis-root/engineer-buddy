@@ -373,6 +373,7 @@ export function createInputBox({
   hint = '',
   statusRight = null,   // () => string
   commands = [],        // [{ name: '/help', desc: '...' }] for the palette
+  mentionComplete = null, // (prefix) => [{ name:'@path', insert:'path', desc }] for @file completion
   historySize = 400,
   record = null,        // flight recorder: append the pristine render byte-stream to this file
 } = {}) {
@@ -403,14 +404,37 @@ export function createInputBox({
   let draft = '';
   let paletteSel = 0;
   let paletteClosed = false;     // esc-dismissed until the text changes
+  let paletteKind = 'command';   // 'command' | 'mention'
+  let mentionStart = -1;         // index of the @ being completed
   const handlers = {};
   let renderer = null;
   void title;
   void commands;
   void historySize;
 
+  /** The @token under the caret, or null when this is not a mention. */
+  function mentionToken() {
+    if (typeof mentionComplete !== 'function') return null;
+    const m = /(?:^|[\s(])@([\w./-]*)$/.exec(text.slice(0, cursor));
+    if (!m) return null;
+    return { start: m.index + m[0].indexOf('@'), prefix: m[1] };
+  }
+
   function paletteItems() {
     if (mode !== 'input' || paletteClosed || busyLabel) return [];
+    const mention = mentionToken();
+    if (mention) {
+      let rows = [];
+      try { rows = mentionComplete(mention.prefix) || []; } catch { rows = []; }
+      paletteKind = 'mention';
+      mentionStart = mention.start;
+      return rows.slice(0, 20).map((row) => {
+        const insert = String(row?.insert ?? row?.name ?? '').replace(/^@/, '');
+        return { name: `@${insert}`, insert, desc: String(row?.desc || 'file') };
+      }).filter((row) => row.insert);
+    }
+    paletteKind = 'command';
+    mentionStart = -1;
     return filterCommands(commands, text);
   }
 
@@ -488,9 +512,20 @@ export function createInputBox({
     const list = items?.length ? items : paletteItems();
     if (!list.length) return;
     const item = list[Math.min(paletteSel, list.length - 1)];
-    text = item.name + ' ';
-    cursor = text.length;
+    if (paletteKind === 'mention') {
+      const insert = String(item.insert ?? item.name ?? '').replace(/^@/, '');
+      const start = mentionStart >= 0 ? mentionStart : Math.max(0, text.lastIndexOf('@', cursor));
+      text = `${text.slice(0, start)}@${insert}${text.slice(cursor)}`;
+      cursor = start + 1 + insert.length;
+    } else {
+      text = item.name + ' ';
+      cursor = text.length;
+    }
     resetPaletteState();
+    // The accepted @path still matches its own completion; keep the popup
+    // closed until the next edit, exactly like the command palette's trailing
+    // space does.
+    if (paletteKind === 'mention') paletteClosed = true;
   }
 
   function submitLine() {

@@ -57,7 +57,7 @@ import { normalizeTier, normalizeRoutingMode } from '../brain/effort.js';
 import { voiceDirPath, readVoiceConfig, voiceStatusText, probeRecorders, startRecording, finalizeTornWav, parseWav, transcribeWav } from '../voice.js';
 import { listOutputStyles, loadOutputStyle } from '../harness/outputstyles.js';
 import { renderMarkdown } from './markdown.js';
-import { expandMentions } from './mentions.js';
+import { expandMentions, completeMention } from './mentions.js';
 import { loadCustomCommands, applyCustomCommand, renderCustomCommandHelp } from './customcommands.js';
 import { loadRoutingMemory, saveRoutingMemory, selfHeal } from '../brain/routing-memory.js';
 import { appendEvent, readEvents, projectEvent } from '../eventslog.js';
@@ -1075,6 +1075,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
       ...SLASH_COMMANDS.map((n) => ({ name: `/${n}`, desc: SLASH_DESCRIPTIONS[n] || '' })),
       ...skillCatalog.map((s) => ({ name: `/${s.name}`, desc: `[skill] ${s.description.slice(0, 58)}` })),
     ],
+    mentionComplete: (prefix) => completeMention(root, prefix),
   });
   rl.install();
 

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { parseMentions, expandMentions } from '../src/terminal/mentions.js';
+import { parseMentions, expandMentions, completeMention } from '../src/terminal/mentions.js';
 
 function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-mention-'));
@@ -117,4 +117,21 @@ test('mentions: wired into the REPL dispatch and one-shot mode', async () => {
   assert.match(src, /expandMentions\(input, \{ root \}\)/, 'dispatch expands mentions');
   assert.match(src, /anchor: ex\.text/, 'the raw task anchors compaction, not the attachment block');
   assert.match(src, /expandMentions\(task, \{ root \}\)/, 'one-shot mode expands mentions too');
+});
+
+test('mentions: completion ranks safe paths, keeps secrets out, and is prefix-aware', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'src', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'app.js'), '');
+  fs.writeFileSync(path.join(root, 'src', 'lib', 'util.js'), '');
+  fs.writeFileSync(path.join(root, 'README.md'), '');
+  fs.writeFileSync(path.join(root, '.env'), 'SECRET=1');
+  fs.writeFileSync(path.join(root, 'server.pem'), 'secret');
+  const rows = completeMention(root, 'app');
+  assert.equal(rows[0].insert, 'src/app.js');
+  assert.equal(rows[0].name, '@src/app.js');
+  assert.ok(rows.every((r) => !r.insert.includes('.env') && !r.insert.endsWith('.pem')), 'secrets are never offered');
+  assert.deepEqual(completeMention(root, 'zzz-no-match'), []);
+  const src = completeMention(root, 'src/');
+  assert.ok(src.some((r) => r.insert === 'src/lib/util.js'));
 });

@@ -24,6 +24,56 @@ const FENCE_LANG = {
 
 export const MENTION_CAPS = { readCap: 1600, totalCap: 8000, dirCap: 25, maxFileBytes: 200_000, maxImageBytes: 5_000_000, maxImagesPerTask: 2 };
 
+// Completion is a convenience, never an attachment: it only lists safe paths
+// that expandMentions could actually read. The cache keeps a keystroke from
+// walking the tree on every repaint; a new file shows up within five seconds.
+const COMPLETE_CACHE_MS = 5000;
+const completeCache = new Map();
+
+function safeCompletionPath(rel) {
+  return !isSecretPath(rel) && !isAgentDeniedPath(rel);
+}
+
+function fuzzyScore(rel, prefix) {
+  const s = String(rel).toLowerCase();
+  const p = String(prefix).toLowerCase();
+  if (!p) return 0;
+  if (s.startsWith(p)) return 1000 - s.length;
+  const base = s.split('/').pop() || s;
+  if (base.startsWith(p)) return 800 - s.length;
+  const at = s.indexOf(p);
+  if (at >= 0) return 600 - at - s.length / 1000;
+  let i = 0;
+  for (const ch of s) if (ch === p[i]) i += 1;
+  return i === p.length ? 300 - s.length / 1000 : -1;
+}
+
+/**
+ * Fuzzy @file completion for the composer. Pure-ish: the filesystem walk is
+ * cached, and the returned rows carry the exact insertion text separately
+ * from the display label so the input box never has to guess.
+ * @returns {{name: string, insert: string, desc: string}[]}
+ */
+export function completeMention(root, prefix = '', { limit = 8, maxFiles = 4000 } = {}) {
+  const absRoot = path.resolve(root || process.cwd());
+  let entry = completeCache.get(absRoot);
+  if (!entry || Date.now() - entry.at > COMPLETE_CACHE_MS) {
+    let files = [];
+    try {
+      files = new LocalRepo(absRoot).listFiles('', { max: maxFiles, maxDepth: 8 });
+    } catch { /* an unreadable workspace simply has no completions */ }
+    entry = { at: Date.now(), files: files.filter(safeCompletionPath) };
+    completeCache.set(absRoot, entry);
+  }
+  const p = String(prefix || '').replace(/^@/, '');
+  const ranked = entry.files
+    .map((rel) => ({ rel, score: fuzzyScore(rel, p) }))
+    .filter((x) => x.score >= 0)
+    .sort((a, b) => b.score - a.score || a.rel.localeCompare(b.rel))
+    .slice(0, Math.max(1, Math.min(Number(limit) || 8, 20)));
+  return ranked.map(({ rel }) => ({ name: `@${rel}`, insert: rel, desc: 'file' }));
+}
+
 // Image attachments ride as vision content, not text fences — a different
 // modality with its own caps (size 5MB, ≤2 per task, ZERO text-budget cost:
 // base64 never enters the transcript, only a one-line placeholder does).
