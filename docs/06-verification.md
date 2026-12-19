@@ -218,6 +218,20 @@ Two facts about the setup are worth recording, since both were needed:
   the spec as `--antt` silently gives the prover an empty proof file, so the
   default tactic in `proofs/Lib.antt` never runs.
 
+#### The next claims, and what each one needs
+
+The same `--only` run names what stands between the other modules and a claim:
+
+| module | the goal that stops it | what it needs |
+| --- | --- | --- |
+| `json` | `add-pos-allowed`, `add-depth-allowed` | an invariant on `Parser`: `pos <= bytes.len`, `depth <= limit`, maintained at every mutation |
+| `diff` | `check_bound-allowed`, `checked_subslice-allowed` | slice-bound obligations for `&text[1..]` and `&line[..n]` |
+| `config`, `protocol` | `Policy::empty`, `Json::as_str`, `Json::get` | claims on those callees first; the callers then have nothing else open |
+
+None of these is written into the source. A `#[never_panics]` that `theorem`
+refuses is a false claim, so the annotations were tried and reverted, not left
+in place.
+
 #### What a verdict would still need
 
 `theorem` over the whole crate stops at eleven functions in
