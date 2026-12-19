@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseFrontmatter, loadCustomCommands, applyCustomCommand, renderCustomCommandHelp } from '../src/terminal/customcommands.js';
+import { parseFrontmatter, loadCustomCommands, applyCustomCommand, renderCustomCommandHelp, customCommandCompletions } from '../src/terminal/customcommands.js';
 import { SLASH_COMMANDS } from '../src/terminal/repl.js';
 import { createChat } from '../src/agent/chat.js';
 import { LocalScope, buildLocalTools } from '../src/tools/local.js';
@@ -73,6 +73,15 @@ test('custom commands: $ARGUMENTS and $1..$9 substitution', () => {
   assert.equal(applyCustomCommand(cmd3, ''), 'plain body');
 });
 
+test('custom commands: composer palette includes project commands, skips built-ins', () => {
+  const root = tmp();
+  writeCmd(root, 'deploy.md', '---\ndescription: ship it\n---\nship');
+  writeCmd(root, 'help.md', 'shadow a builtin');
+  const rows = customCommandCompletions(root, { builtins: SLASH_COMMANDS });
+  assert.ok(rows.some((r) => r.name === '/deploy' && /ship it/.test(r.desc)));
+  assert.ok(!rows.some((r) => r.name === '/help'), 'built-in names stay out');
+});
+
 test('custom commands: /help lists custom commands (pure renderer)', () => {
   const commands = new Map([
     ['greet', { name: 'greet', description: 'say hi', argumentHint: '', body: 'x', source: 's' }],
@@ -92,6 +101,8 @@ test('custom commands: dispatcher wires lookup → expansion → runTask (source
   assert.match(src, /applyCustomCommand\(custom, slash\.args\)/, 'expansion uses the raw tail');
   assert.match(src, /custom commands QUEUE/, 'custom commands are tasks, not instant handlers');
   assert.match(src, /renderCustomCommandHelp/, '/help renders the custom section');
+  assert.match(src, /commands: \(\) => \[/, 'the composer palette is rebuilt on demand');
+  assert.match(src, /customCommandCompletions\(root/, 'the palette includes custom commands');
 });
 
 test('custom commands: allowed-tools arms the chat turn restriction (skills mechanism)', async () => {

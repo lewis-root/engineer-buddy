@@ -58,7 +58,7 @@ import { voiceDirPath, readVoiceConfig, voiceStatusText, probeRecorders, startRe
 import { listOutputStyles, loadOutputStyle } from '../harness/outputstyles.js';
 import { renderMarkdown } from './markdown.js';
 import { expandMentions, completeMention } from './mentions.js';
-import { loadCustomCommands, applyCustomCommand, renderCustomCommandHelp } from './customcommands.js';
+import { loadCustomCommands, applyCustomCommand, renderCustomCommandHelp, customCommandCompletions } from './customcommands.js';
 import { loadRoutingMemory, saveRoutingMemory, selfHeal } from '../brain/routing-memory.js';
 import { appendEvent, readEvents, projectEvent } from '../eventslog.js';
 import { buildHttpTool } from '../tools/http.js';
@@ -1071,9 +1071,10 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
         return `v${VERSION} · ${lastGateway || router.order[0]} · ${ctxK}k ctx${mode}`;
       } catch { return `v${VERSION} · ${lastGateway || router.order[0]}`; }
     },
-    commands: [
+    commands: () => [
       ...SLASH_COMMANDS.map((n) => ({ name: `/${n}`, desc: SLASH_DESCRIPTIONS[n] || '' })),
       ...skillCatalog.map((s) => ({ name: `/${s.name}`, desc: `[skill] ${s.description.slice(0, 58)}` })),
+      ...customCommandCompletions(root, { builtins: SLASH_COMMANDS }),
     ],
     mentionComplete: (prefix) => completeMention(root, prefix),
   });

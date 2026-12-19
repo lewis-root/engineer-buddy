@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.73.0
+
+- **Custom slash commands in the composer palette.** `.buddy/commands/*.md` and `~/.buddy/commands/*.md` now appear alongside the built-ins when you type `/`; the list is rebuilt on demand, so a command dropped in mid-session shows up without a restart. Built-in names still win, and the description comes from frontmatter.
+- **Tests.** 1,825 total · 1,816 pass · 0 fail · 9 environment skips. A new test pins project commands in the palette and built-in collision handling.
+
 ## What changed in 0.72.0
 
 - **`@` file completion in the composer.** Typing `@` now opens a fuzzy file list above the input; ↑/↓ selects and Tab accepts. The list only offers paths that `expandMentions` could actually attach — secrets, agent-denied paths and dot-directories stay out — and the walk is cached for five seconds so typing does not re-scan the tree on every repaint.

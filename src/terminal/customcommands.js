@@ -113,6 +113,19 @@ export function applyCustomCommand(cmd, argsString = '') {
   return body.trim();
 }
 
+/** Palette rows for the composer. Rescans on every call, like dispatch. */
+export function customCommandCompletions(root, { builtins = [] } = {}) {
+  try {
+    const { commands } = loadCustomCommands(root, { builtins });
+    return [...commands.values()].map((cmd) => ({
+      name: `/${cmd.name}`,
+      desc: cmd.description ? `[custom] ${truncate(cmd.description, 58)}` : '[custom command]',
+    }));
+  } catch {
+    return []; // a broken command dir must not take the built-in palette down
+  }
+}
+
 /** Pure renderer for the /help "custom commands" section. */
 export function renderCustomCommandHelp(commands) {
   const list = [...commands.values()];

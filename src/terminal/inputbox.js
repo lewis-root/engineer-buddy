@@ -372,7 +372,7 @@ export function createInputBox({
   placeholder = '',
   hint = '',
   statusRight = null,   // () => string
-  commands = [],        // [{ name: '/help', desc: '...' }] for the palette
+  commands = [],        // [{ name: '/help', desc: '...' }] or a () => rows for the palette
   mentionComplete = null, // (prefix) => [{ name:'@path', insert:'path', desc }] for @file completion
   historySize = 400,
   record = null,        // flight recorder: append the pristine render byte-stream to this file
@@ -435,7 +435,9 @@ export function createInputBox({
     }
     paletteKind = 'command';
     mentionStart = -1;
-    return filterCommands(commands, text);
+    let rows = [];
+    try { rows = typeof commands === 'function' ? commands() : commands; } catch { rows = []; }
+    return filterCommands(rows, text);
   }
 
   function frameState() {
