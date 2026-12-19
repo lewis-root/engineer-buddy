@@ -184,3 +184,27 @@ test('chat: say content must survive JSON-in-JSON (message with quotes)', async 
   const out = await chat.turn('advise');
   assert.equal(out.said, 'use {"tool":"fs_read"} next time');
 });
+
+test('chat: sub-agent brain calls count in session usage and the task ledger', async () => {
+  const root = tmpRoot();
+  const { tools, harness } = makeBuddy(root);
+  let chat = null;
+  const router = {
+    order: ['fake'],
+    chat: async () => {
+      chat.recordExternalUsage({
+        agent: 'scout',
+        charsIn: 40,
+        charsOut: 4,
+        out: { text: 'ok', gateway: 'fake', usage: { promptTokens: 11, completionTokens: 7 } },
+      });
+      return { text: '{"tool":"say","message":"done"}', model: 'fake', gateway: 'fake', latencyMs: 1 };
+    },
+  };
+  chat = createChat({ router, tools, harness });
+  await chat.turn('hi');
+  assert.equal(chat.subagentUsage().scout.calls, 1);
+  assert.equal(chat.subagentUsage().scout.tokIn, 11);
+  assert.equal(chat.usage().calls, 2, 'main call + delegated call');
+  assert.equal(chat.taskLog()[0].calls, 2, 'the task ledger includes the child');
+});

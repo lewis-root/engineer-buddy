@@ -273,7 +273,7 @@ export function loadAgents(root = process.cwd(), { home = os.homedir() } = {}) {
  *        No child can silently outlive its report.
  * @returns {Promise<string>} the sub-agent's report
  */
-export async function runSubagent({ router, agent, parentTools, task, maxTokens = 1500, onStep = null, approval = null, alwaysApproved = null, routing = null, root = null, timeoutMs = CHILD_TIMEOUT_MS }) {
+export async function runSubagent({ router, agent, parentTools, task, maxTokens = 1500, onStep = null, approval = null, alwaysApproved = null, routing = null, root = null, timeoutMs = CHILD_TIMEOUT_MS, onUsage = null }) {
   const label = `subagent:${agent?.name || '?'}`;
   try {
     if (!router) return 'ERROR: no brain available (router missing)';
@@ -419,6 +419,7 @@ export async function runSubagent({ router, agent, parentTools, task, maxTokens 
           onStep: (ev) => noteStep(ev),
           route: stepRouter,
           signal: controller.signal,
+          onUsage: onUsage ? (r, info) => onUsage({ ...info, out: r, agent: agent.name }) : null,
         }).then(
           (v) => ({ done: true, v }),
           (e) => ({ failed: true, e })

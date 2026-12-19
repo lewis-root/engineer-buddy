@@ -420,6 +420,9 @@ export async function createBuddySession({ root = process.cwd(), router, yolo = 
   // todoState is shared: the todo tool writes it (local.js), compaction reads
   // it (todo v2 plan anchor) — one object, one truth.
   const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, environment, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, providerRoles: getChatSetting(root, 'providerRoles', null), refinement: getChatSetting(root, 'refinement', null), whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true });
+  // Sub-agents call the router directly; point their usage tap at the chat
+  // ledger so /cost, /stats and per-task totals include delegated work.
+  tools.find((t) => t.name === 'task')?.setUsageTap?.((ev) => session.recordExternalUsage(ev));
   if (resumeFrom) {
     for (const m of resumeMessages(loadSession(resumeFrom))) session.messages.push(m);
   }
@@ -1409,6 +1412,8 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           const lim = router.gateways.get(g)?.ctxLimit;
           return `    ${c.dim(g.padEnd(14))} ${v.calls} calls · ~${fmtTok(v.tokIn)} in · ~${fmtTok(v.tokOut)} out${lim ? c.gray(` · window ~${Math.round(lim / 100) / 10}k tok`) : ''}`;
         };
+        const sub = chat.subagentUsage?.() || {};
+        const subMix = Object.entries(sub).map(([name, v]) => `${name} ×${v.calls} (~${fmtTok(v.tokIn)}/~${fmtTok(v.tokOut)})`).join(' · ');
         say(
           [
             '',
@@ -1417,6 +1422,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
             `  ${c.bold('tokens in')}    ~${fmtTok(u.tokIn)}  ${u.calls ? source : ''}`,
             `  ${c.bold('tokens out')}   ~${fmtTok(u.tokOut)}`,
             ...Object.entries(u.byGateway).map(([g, v]) => gwLine(g, v)),
+            ...(subMix ? [`  ${c.bold('sub-agents')}   ${subMix}`] : []),
             '',
           ].join('\n')
         );
@@ -1434,6 +1440,8 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
           for (const f of files) hist.kb += Math.round(fs.statSync(path.join(dir, f)).size / 102.4) / 10;
         } catch { /* history is best-effort */ }
         const gwMix = Object.entries(u.byGateway).map(([g, v]) => `${g} ×${v.calls}`).join(' · ') || c.dim('—');
+        const sub = chat.subagentUsage?.() || {};
+        const subMix = Object.entries(sub).map(([name, v]) => `${name} ×${v.calls} (~${fmtTok(v.tokIn)}/~${fmtTok(v.tokOut)})`).join(' · ') || c.dim('—');
         const taskRows = [...tl].reverse().slice(0, 8).map((t) => [
           truncate(t.task, 46),
           String(t.steps),
@@ -1447,6 +1455,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
             '',
             `  ${c.bold('session')}      ${u.calls} brain calls · ~${fmtTok(u.tokIn)} tok in · ~${fmtTok(u.tokOut)} out · ${chat.compactCount} compactions · spend $0.00`,
             `  ${c.bold('gateway mix')}  ${gwMix}`,
+            `  ${c.bold('sub-agents')}  ${subMix}`,
             `  ${c.bold('tasks run')}    ${tl.length}${tl.length ? c.gray(` (last ${Math.min(tl.length, 8)} below)`) : ''}`,
             `  ${c.bold('project')}      ${hist.files} session${hist.files === 1 ? '' : 's'} · ${hist.kb}kB of transcripts`,
             ...(taskRows.length

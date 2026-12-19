@@ -220,6 +220,21 @@ export function createChat({
     g.tokIn += tokIn;
     g.tokOut += tokOut;
     if (reported) g.reportedCalls += 1;
+    return { tokIn, tokOut, reported };
+  }
+
+  // Sub-agents call the router directly, outside this loop. The task tool taps
+  // each child brain call here so /cost, /stats and the task ledger count
+  // delegated work instead of quietly under-reporting it.
+  const subagentUsage = new Map();
+  function recordExternalUsage(ev = {}) {
+    const r = recordUsage(ev.out, Number(ev.charsIn) || 0, Number(ev.charsOut) || 0);
+    const name = String(ev.agent || '?');
+    const row = subagentUsage.get(name) || { calls: 0, tokIn: 0, tokOut: 0 };
+    row.calls += 1;
+    row.tokIn += r.tokIn;
+    row.tokOut += r.tokOut;
+    subagentUsage.set(name, row);
   }
 
   // System prompt is rebuilt per call: plan mode swaps the tool list (only
@@ -992,6 +1007,10 @@ export function createChat({
     taskLog,
     usage() {
       return { ...usage, byGateway: { ...usage.byGateway } };
+    },
+    recordExternalUsage,
+    subagentUsage() {
+      return Object.fromEntries([...subagentUsage.entries()].map(([k, v]) => [k, { ...v }]));
     },
     resetApprovals() {
       alwaysApproved.clear();

@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.74.0
+
+- **Delegated work is now counted.** Sub-agent brain calls go straight to the router, outside the main chat loop, so `/cost`, `/stats` and the per-task ledger used to under-report every `task` run. The task tool now taps each child call into the chat ledger and keeps a per-agent breakdown; `/stats` and `/cost` show a `sub-agents` line with calls and tokens.
+- **Tests.** 1,827 total · 1,818 pass · 0 fail · 9 environment skips. Coverage pins the task-tool usage tap and the chat ledger's external-usage path.
+
 ## What changed in 0.73.0
 
 - **Custom slash commands in the composer palette.** `.buddy/commands/*.md` and `~/.buddy/commands/*.md` now appear alongside the built-ins when you type `/`; the list is rebuilt on demand, so a command dropped in mid-session shows up without a restart. Built-in names still win, and the description comes from frontmatter.

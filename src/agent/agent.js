@@ -82,7 +82,7 @@ export function systemPromptFor(tools) {
  *        { finished:false, aborted:true } — never a thrown error.
  * @returns {{finished:boolean, result:any, steps:Array, history:Array, aborted?:boolean}}
  */
-export async function runAgent({ router, tools, systemPrompt, messages, maxSteps = 6, maxTokens = 1200, onStep = null, route = null, signal = null }) {
+export async function runAgent({ router, tools, systemPrompt, messages, maxSteps = 6, maxTokens = 1200, onStep = null, route = null, signal = null, onUsage = null }) {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const callCounts = new Map();
   const history = [
@@ -110,6 +110,19 @@ export async function runAgent({ router, tools, systemPrompt, messages, maxSteps
     if (onStep && entry.tool && entry.observation !== undefined) onStep({ tool: entry.tool, args: entry.args, observation: entry.observation });
   };
 
+  // Usage tap: every brain call in the child loop (including repairs and the
+  // forced wrap-up) is a real call. Without this the parent's /cost and task
+  // ledger undercount delegated work. The tap must never break the loop.
+  const tapUsage = (r, msgs) => {
+    if (typeof onUsage !== 'function') return;
+    try {
+      onUsage(r, {
+        charsIn: (msgs || []).reduce((n, m) => n + String(m?.content ?? '').length, 0),
+        charsOut: String(r?.text ?? '').length,
+      });
+    } catch { /* telemetry must never break the loop */ }
+  };
+
   let lastToolName = null; // v0.56: pre-call routing fact for the NEXT step
   for (let i = 1; i <= maxSteps; i++) {
     // v0.59 deadline discipline: the abort is honored at the STEP BOUNDARY —
@@ -120,6 +133,7 @@ export async function runAgent({ router, tools, systemPrompt, messages, maxSteps
     }
     const chainOpt = chainOptFor(i, lastToolName);
     const first = await router.chat(history, { maxTokens, ...chainOpt });
+    tapUsage(first, history);
     let { text, model, gateway, latencyMs } = first;
     let parsed = extractJson(text);
     let repaired = false;
@@ -151,6 +165,7 @@ export async function runAgent({ router, tools, systemPrompt, messages, maxSteps
       history.push({ role: 'user', content: firstCut ? TRUNCATION_MSG : GENERIC_MSG });
       const boostTok = Math.min(maxTokens * 2, 6000);
       let retry = await router.chat(history, { maxTokens: firstCut ? boostTok : maxTokens, ...chainOpt });
+      tapUsage(retry, history);
       parsed = judge(retry);
       let pairs = 1;
       if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null || !parsed.value.tool) {
@@ -160,6 +175,7 @@ export async function runAgent({ router, tools, systemPrompt, messages, maxSteps
           history.push({ role: 'user', content: TRUNCATION_MSG });
           pairs = 2;
           retry = await router.chat(history, { maxTokens: boostTok, ...chainOpt });
+          tapUsage(retry, history);
           parsed = judge(retry);
         }
       }
@@ -240,6 +256,7 @@ export async function runAgent({ router, tools, systemPrompt, messages, maxSteps
         'A partial answer is required — report what you know now.',
     });
     let wrap = await router.chat(history, { maxTokens, ...chainOptFor(maxSteps + 1, lastToolName) });
+    tapUsage(wrap, history);
     let parsed = extractJson(wrap.text);
     if (!isFinish(parsed)) {
       // one self-repair retry, same contract as the main loop — anything that
@@ -250,6 +267,7 @@ export async function runAgent({ router, tools, systemPrompt, messages, maxSteps
         content: 'PROTOCOL ERROR: respond again with EXACTLY ONE JSON object: {"tool":"finish","result":"<your final report>"}. No other text. Do NOT call a tool.',
       });
       wrap = await router.chat(history, { maxTokens });
+      tapUsage(wrap, history);
       parsed = extractJson(wrap.text);
       if (!isFinish(parsed)) {
         noteStep({ step: maxSteps + 1, error: 'forced wrap-up did not produce a finish', raw: truncate(wrap.text, 200), model: wrap.model, gateway: wrap.gateway, latencyMs: wrap.latencyMs });

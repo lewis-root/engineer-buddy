@@ -28,7 +28,8 @@ import { truncate } from '../util.js';
  * @param {string} [p.root] v0.59 workspace root — enables the sub-agent lesson
  *                          recall slice (same engine + firewall as every surface)
  */
-export function buildTaskTool({ router, agents, tools, maxCalls = 3, approval = null, onSubEvent = () => {}, routing = null, root = null } = {}) {
+export function buildTaskTool({ router, agents, tools, maxCalls = 3, approval = null, onSubEvent = () => {}, routing = null, root = null, onUsage = null } = {}) {
+  let usageTap = typeof onUsage === 'function' ? onUsage : null;
   const byName = new Map((agents || []).map((a) => [a.name, a]));
   const alwaysApproved = new Set(); // shared across sub-agent runs in this session
   const agentList = (agents || [])
@@ -45,6 +46,7 @@ export function buildTaskTool({ router, agents, tools, maxCalls = 3, approval = 
       alwaysApproved,
       routing,
       root,
+      onUsage: usageTap ? (ev) => { try { usageTap(ev); } catch { /* telemetry only */ } } : null,
       onStep: (ev) => {
         try {
           onSubEvent({ type: 'subagent', phase: 'step', agent: ev.agent, tool: ev.tool, observation: ev.observation });
@@ -113,6 +115,7 @@ export function buildTaskTool({ router, agents, tools, maxCalls = 3, approval = 
   };
 
   return {
+    setUsageTap(fn) { usageTap = typeof fn === 'function' ? fn : null; },
     name: 'task',
     description:
       `Delegate a focused sub-task to a specialized sub-agent. It works in its own context (its edits still affect this repo) and returns one report. Prefer this over doing everything yourself for search-heavy or multi-part work. Agents: ${agentList || '(none loaded)'}. To launch SEVERAL agents concurrently, pass {"batch":[{"agent":"...","task":"..."},...]} (max ${BATCH_MAX}) — they run in parallel and reports come back numbered, in your order.`,

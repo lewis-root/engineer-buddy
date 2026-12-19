@@ -122,6 +122,18 @@ test('task batch: children run CONCURRENTLY and reports come back in input order
   assert.match(out, /#3 \(a3\):\nGAMMA/);
 });
 
+test('task tool: the usage tap sees each child brain call with the agent name', async () => {
+  const router = mockRouter([{ tool: 'finish', result: 'done' }]);
+  const seen = [];
+  const tool = buildTaskTool({ router, agents: [agentDef('a1')], tools: [dummyTool] });
+  tool.setUsageTap((ev) => seen.push(ev));
+  await tool.run({ agent: 'a1', task: 'do the thing' });
+  assert.equal(seen.length, 1, 'one child call reached the tap');
+  assert.equal(seen[0].agent, 'a1');
+  assert.ok(seen[0].charsIn > 0, 'the prompt size is carried');
+  assert.equal(seen[0].out.gateway, 'mock');
+});
+
 test('task batch: one child crashing is an ERROR ROW — the siblings survive', async () => {
   const router = mockRouter([
     { tool: 'finish', result: 'ALPHA' },
