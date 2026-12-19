@@ -21,6 +21,7 @@ mod plan;
 mod policy;
 mod protocol;
 mod repl;
+mod repomap;
 mod shell;
 mod spawn;
 mod text;
@@ -182,7 +183,11 @@ fn one_shot(config: &Config, root: &str, task: &str) {
     let mut router = Router::from_config(config);
     let dispatcher = dispatcher(root, config);
     let harness = crate::harness::load(root);
-    let context = crate::harness::assemble("", &harness);
+    let mut context = crate::harness::assemble("", &harness);
+    let map = crate::repomap::build(root, crate::repomap::DEFAULT_MAX_CHARS);
+    if !map.is_empty() {
+        context = format!("{}\n\n{}", map, context);
+    }
     let result = agent::run(&mut router, &dispatcher, &context, task, &agent_config(config));
     print!("{}", repl::render_result(&result));
     std::process::exit(if result.finished { 0 } else { 1 });

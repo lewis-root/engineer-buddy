@@ -47,10 +47,10 @@ layer. This blocks the default keyless gateways (`kilo`, `llm7`,
 
 ## 3. Tool coverage
 
-13 of ~78 declared tool names are ported: the core set the original lists in
+14 of ~78 declared tool names are ported: the core set the original lists in
 `CORE_TOOLS` (`fs_read`, `fs_write`, `fs_edit`, `fs_replace`, `fs_append`,
-`fs_list`, `fs_search`, `glob`, `bash`, `test`, `todo`, `say`) plus `multi_edit`.
-The remaining 65 need
+`fs_list`, `fs_search`, `glob`, `bash`, `test`, `todo`, `say`) plus
+`multi_edit` and `skill`. The remaining 64 need
 subsystems that are not ported: LSP (JSON-RPC over stdio), MCP (JSON-RPC over
 stdio/HTTP), a job table for background shells, a browser driver, a display
 server, an image codec, an audio decoder, a database driver, container runtimes,
@@ -81,6 +81,15 @@ These are inside modules that exist, and are the first things to fix:
 7. **Approval diff preview.** The policy engine produces a verdict; the REPL
    does not render the pending diff before asking.
 
+## 4a. What was added after the first report
+
+The harness (`.buddy/harness/` defaults, caps, `@path` imports, skill catalog),
+the `skill` tool, the `init` subcommand and the repo map are now ported; the
+first two were absent when `09-compatibility.md` was first written. The repo map
+differs from the original in one place only: symbols inside a file keep
+declaration order instead of being sorted by reference count, because the
+reference pass reads every file twice and buys a hint, not a truth.
+
 ## 5. Deliberate differences
 
 - **`buddy.config.json` instead of `.buddy/settings.json`.** One file, JSON,
@@ -96,7 +105,7 @@ These are inside modules that exist, and are the first things to fix:
 
 1. Let the bootstrap finish (or run it on 12 cores / 32 GiB) and fix the
    compile errors the first real Rattle type-check reports.
-2. Run `./build.sh --test`; fix what Rattle's own test harness finds. The 87
+2. Run `./build.sh --test`; fix what Rattle's own test harness finds. The 102
    tests passing under `rustc` say the logic is right, not that the code is
    accepted by Rattle.
 3. Re-run `bench/compare.mjs` with `build/buddy` to replace the provisional

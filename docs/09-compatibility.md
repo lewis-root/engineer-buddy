@@ -138,6 +138,26 @@ Ported: 13 of ~78 declared names — the core twelve the original lists in
 `multi_edit`) and `skill`. The rest are integrations, and each row says why it
 is absent.
 
+## 5b. Context the model sees
+
+The original fills the system prompt from three places beyond the harness: a
+repo map, an environment block, and a protocol preamble. The port now has two
+of the three.
+
+| Piece | Original | Rattle | Status |
+|---|---|---|---|
+| Repo map | `agent/repomap.js`, aider-style | `repomap.rt` | Ported, with two differences below |
+| Ranking | git churn (300 commits), then name | same | Ported |
+| Cap | 2,800 chars, 150 files, 8 symbols | same numbers | Ported |
+| Symbol extraction | regex per language, indent-0 | prefix match per language, indent-0 | Ported — same languages, simpler matcher |
+| Symbol ordering within a file | by reference count (token count minus definitions) | declaration order | **Not ported** — the reference pass costs a second full read per file |
+| Environment block | cwd, OS, git branch, node version | cwd only | Partial |
+| Protocol preamble | ~2k chars of rules and examples | shorter | Partial — see `08-benchmarks.md` |
+
+Measured effect on a one-file workspace: the map adds ~120 bytes; on the
+original's own tree the port's first-turn prompt is 5.5 kB against the
+original's 15.5 kB (`tests/e2e_loop.mjs` prints both).
+
 ## 5a. Harness, skills and memory
 
 The original carries a user-editable harness into every turn: five markdown

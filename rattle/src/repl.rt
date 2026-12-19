@@ -175,8 +175,13 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn new(config: Config, router: Router, dispatcher: Dispatcher<'a>, agent_config: AgentConfig) -> Session<'a> {
         let harness = crate::harness::load(&dispatcher.root);
+        let mut context = crate::harness::assemble("", &harness);
+        let map = crate::repomap::build(&dispatcher.root, crate::repomap::DEFAULT_MAX_CHARS);
+        if !map.is_empty() {
+            context = format!("{}\n\n{}", map, context);
+        }
         Session {
-            context: crate::harness::assemble("", &harness),
+            context,
             config,
             router,
             dispatcher,
