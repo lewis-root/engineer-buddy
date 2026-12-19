@@ -149,6 +149,30 @@ fn read_or(path: &Path, fallback: &str, limit: usize) -> String {
     }
 }
 
+/// Append one line to MEMORY.md, creating the harness directory if needed.
+///
+/// Notes are the durable half of memory: the session vector dies with the
+/// process, the file rides into every later session through `assemble`.
+pub fn append_note(root: &str, note: &str) -> Result<(), String> {
+    use std::io::Write;
+    let dir = Path::new(root).join(HARNESS_DIR);
+    std::fs::create_dir_all(&dir).map_err(|error| format!("cannot create {}: {}", dir.display(), error))?;
+    let path = dir.join("MEMORY.md");
+    let existing = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_MEMORY.to_string());
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|error| format!("cannot open {}: {}", path.display(), error))?;
+    let mut line = String::new();
+    if !existing.ends_with('\n') && !existing.is_empty() {
+        line.push('\n');
+    }
+    line.push_str(&format!("- {}\n", note.trim()));
+    file.write_all(line.as_bytes())
+        .map_err(|error| format!("cannot write {}: {}", path.display(), error))
+}
+
 /// Load the harness for `root`. Missing files fall back to the defaults, and
 /// MEMORY.md has its `@path` imports expanded.
 pub fn load(root: &str) -> Harness {
@@ -414,6 +438,21 @@ mod tests {
             cursor = at;
         }
         assert!(prompt.contains("commit-message —"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_note_lands_in_memory_md_and_survives_a_reload() {
+        let root = format!("{}/buddy-note-{}", std::env::temp_dir().display(), std::process::id());
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(append_note(&root, "the build uses bazel").is_ok());
+        assert!(append_note(&root, "tests live in tests/").is_ok());
+        let raw = std::fs::read_to_string(std::path::Path::new(&root).join(HARNESS_DIR).join("MEMORY.md")).unwrap();
+        assert!(raw.contains("- the build uses bazel"), "{}", raw);
+        assert!(raw.contains("- tests live in tests/"), "{}", raw);
+        let harness = load(&root);
+        assert!(harness.memory.contains("the build uses bazel"), "{}", harness.memory);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

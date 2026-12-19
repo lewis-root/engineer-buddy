@@ -80,7 +80,9 @@ These are inside modules that exist, and are the first things to fix:
    into the loop, so `duckai` (whose reply is SSE-only) is not wired.
 5. **Session persistence.** Nothing is written to disk. `/clear` clears memory
    only. `-c`, `-r`, `--replay` have no store to read.
-6. **`#note`** is in-session only; the original writes `MEMORY.md`.
+6. **`#note` — ported.** Notes append to `.buddy/harness/MEMORY.md` and ride into
+   later sessions through `assemble`; `/memory` prints the file. The original's
+   `/memory` also lists the `@path` import lines it found; the port's does not.
 7. **Approval diff preview.** The prompt shows the call's arguments (truncated
    to 400 characters), not a rendered diff. The original shows the diff for
    `fs_edit`/`fs_replace`; `diff.rt` has the machinery, the prompt does not use

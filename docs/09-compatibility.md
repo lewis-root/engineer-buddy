@@ -61,7 +61,7 @@ implement, and fails if one of them is missing or exits non-zero.
 | Task entry | free text | free text | Ported |
 | `/help /version /tools /todo /plan /cost /diff /gateways /clear /quit` | yes (38 commands) | yes (12 commands) | Partial |
 | `!cmd` | user shell | user shell, allowlisted | Ported |
-| `#note` | project memory | in-session notes | Partial — not persisted |
+| `#note` | project memory | appends to `.buddy/harness/MEMORY.md` | Ported |
 | Step view | rich renderer | per-step line with tool, status, latency, gateway | Partial |
 | Markdown, vim keys, diff view | yes | — | Not ported |
 | Ctrl+C cancel | yes | — | Not ported — the loop has no signal hook |
@@ -202,7 +202,7 @@ check the rest.
 | Behaviour | Original | Rattle | Status |
 |---|---|---|---|
 | JSONL sessions, resume, export | yes | — | Not ported |
-| Project memory (`MEMORY.md`) | yes | in-session notes | Partial |
+| Project memory (`MEMORY.md`) | read at startup, `#note` appends, `/memory` shows | same, minus the `@path` import listing in `/memory` | Ported |
 | Goals / fleet scheduling | yes | — | Not ported |
 | Event log, hooks, watcher | yes | — | Not ported |
 | Config file | `.buddy/settings.json` | `buddy.config.json` | Different path, same idea |

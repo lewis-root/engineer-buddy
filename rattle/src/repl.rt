@@ -58,6 +58,7 @@ pub enum Slash {
     Diff,
     Gateways,
     Plan,
+    Memory,
     Clear,
     Quit,
     Unknown(String),
@@ -78,6 +79,7 @@ pub fn parse_slash(input: &str) -> Option<Slash> {
         "diff" => Slash::Diff,
         "gateways" | "providers" => Slash::Gateways,
         "plan" => Slash::Plan,
+        "memory" | "notes" => Slash::Memory,
         "clear" | "new" => Slash::Clear,
         "quit" | "exit" | "q" => Slash::Quit,
         other => Slash::Unknown(other.to_string()),
@@ -97,7 +99,8 @@ pub fn help_text() -> String {
         ("/clear", "forget the conversation"),
         ("/quit", "leave"),
         ("!cmd", "run your own shell command"),
-        ("#note", "append a note to project memory"),
+        ("#note", "append a note to project memory (MEMORY.md)"),
+        ("/memory", "show project memory"),
     ];
     let mut out = String::new();
     out.push_str(BOLD);
@@ -227,8 +230,12 @@ impl<'a> Session<'a> {
             return Some(observation.text);
         }
         if let Some(note) = trimmed.strip_prefix('#') {
-            self.memory.push(note.trim().to_string());
-            return Some(format!("{}noted{}", DIM, RESET));
+            let text = note.trim().to_string();
+            self.memory.push(text.clone());
+            return Some(match crate::harness::append_note(&self.dispatcher.root, &text) {
+                Ok(()) => format!("{}noted in {}/{}{}", DIM, crate::harness::HARNESS_DIR, "/MEMORY.md", RESET),
+                Err(error) => format!("{}noted for this session only ({}){}", DIM, error, RESET),
+            });
         }
         self.run_task(trimmed);
         Some(render_result(self.last_result.as_ref().unwrap()))
@@ -246,6 +253,21 @@ impl<'a> Session<'a> {
                 Some(out)
             }
             Slash::Todo => Some(self.plan.summary()),
+            Slash::Memory => {
+                let path = std::path::Path::new(&self.dispatcher.root)
+                    .join(crate::harness::HARNESS_DIR)
+                    .join("MEMORY.md");
+                match std::fs::read_to_string(&path) {
+                    Ok(raw) => {
+                        let mut shown = raw;
+                        if shown.chars().count() > 1200 {
+                            shown = format!("{}…", shown.chars().take(1200).collect::<String>());
+                        }
+                        Some(format!("{}project memory{}: {}\n{}", BOLD, RESET, path.display(), shown))
+                    }
+                    Err(_) => Some(format!("{}no {} yet — #note writes one{}", DIM, path.display(), RESET)),
+                }
+            }
             Slash::Plan => {
                 let title = raw[1..].splitn(2, ' ').nth(1).unwrap_or("").trim().to_string();
                 if title.is_empty() {
