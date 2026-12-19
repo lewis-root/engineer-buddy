@@ -32,7 +32,7 @@ because stage 1 is what takes the hours.
 | Host | 4 cores, 15 GiB RAM, no swap (the container refuses `swapon`), 20 GiB free on `/workspace` |
 | `antt` (stage 0) | built, `rattle-src/rattle/build/cargo/release/antt`, 61 MB |
 | stage 1 | **built**: `build/stage1/bootstrap`, 110 MB, 17:15 |
-| native program | **built**: `build/native/buddy`, 2.4 MB |
+| native program | **built**: `build/native/buddy`, 831 kB, by stage 4 |
 | Recommendation from upstream | 12 cores, 32 GiB, 10 GB disk, 4–6 h |
 
 The machine is below the recommended size, and the container was restarted once
@@ -170,8 +170,10 @@ Measured on this machine (4 vCPU, 15 GiB, no swap), from a built stage 1:
 | `imports` + `cc` + `link` | 8 s |
 | **native rebuild of the program, libraries cached** | **~20 s** |
 
-The result is `build/native/buddy`: 2.4 MB, statically linked, produced by the
-Rattle compiler with no `rustc` in the loop. It runs:
+The stage-1 result is `build/native/buddy-stage1`: 2.4 MB, statically linked,
+produced by the Rattle compiler with no `rustc` in the loop. It runs, and it is
+the binary the "baseline generator" rows of `08-benchmarks.md` measure. The
+current `build/native/buddy` (831 kB) is built by stage 4 and runs the same:
 
 ```
 $ build/native/buddy --version

@@ -119,6 +119,37 @@ none — its contracts are prose in the module headers, and `spawn.rt` and
 That distinction is the whole point of this document, so it is stated plainly:
 **a program that compiles under Rattle has been type-checked, not verified.**
 
+### 5.1 What it would take to drive the prover by hand
+
+`rattle build` composes the proved path, and its steps can be run one at a time:
+`logic` (check the AnTT kernel), `contracts` (check `specs/`, write the `.rts`
+that dependents read), `theorem` (check `proofs/` and any `--spec`, write the
+theorem), `typing` (type check the theorem), `verdict` (link the theorems and
+compile). Attempting that here on a trivial crate stopped at the first step:
+
+```
+$ build/stage4/rattle contracts --crate-name t ... src/main.rt
+error: this step needs `--logic-hashes`
+$ build/stage4/rattle logic --crate-name t --output /tmp/pt/logic
+error: this step needs `--logic-hashes`
+```
+
+`--logic-hashes` is not an output of any step: it is a declaration of the AnTT
+kernel — one line per library, each with a hash of its `.antt` files, written by
+`bazel/hash_library.sh` over the 21 libraries in `bazel/BUILD.bazel`'s
+`stated_logic`, plus one `--logic NAME=PATH` per library. Bazel produces it;
+the bootstrap produces it too, as `hash_logic` in `bootstrap/steps.sh`, but only
+for the compiler's own build. Reproducing it for an arbitrary crate is a matter
+of running that same shell loop, which is what a Bazel-free proof workflow would
+need. That is the remaining work in this area, and it is a tooling gap, not a
+property of the port.
+
+The port would still not get a verdict for its *executable*, because
+`spawn.rt` and `signals.rt` are foreign: the rule is that a program calling
+foreign code needs foreign `axioms` or `proved = False`, and no theorem covers
+the result. What the port could get is a proved *library* crate for its pure
+modules, which is what `03-design.md` §4 proposes.
+
 ```bash
 cd /workspace/rattle-src/rattle && ./bootstrap.sh     # stages 0-5; hours
 cd /workspace/project && scripts/rattle-native.sh \

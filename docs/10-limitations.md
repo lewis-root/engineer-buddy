@@ -4,7 +4,7 @@ This is the honest list. Nothing here is softened.
 
 ## 1. What the Rattle compiler now builds, and what it does not
 
-**The crate compiles and links natively.** `build/native/buddy` is 2.4 MB,
+**The crate compiles and links natively.** `build/native/buddy` is 831 kB,
 produced by the Rattle stage-1 bootstrap compiler with no `rustc` in the loop,
 and it runs: `--version`, `--help`, `tools`, `doctor`, `policy`, `bench`,
 `-p "<task>"`, and the e2e and CLI-surface suites pass against it (see
@@ -20,7 +20,9 @@ What remains true and must not be blurred:
   baseline-generator number, and `08-benchmarks.md` says so at the table.
   Stage 2 and up (optimizing backend, prover) are building; §5 of
   `06-verification.md` records where.
-- **No theorem has been checked by the Rattle prover.** Stage 1 has no prover.
+- **No theorem has been checked by the Rattle prover.** The prover exists from
+  stage 2 on, but this crate has no verdict: the compiler refuses a proved
+  build of it, because `spawn.rt` and `signals.rt` are foreign.
   The contracts in `rattle/src` are written and unchecked; `12-rattle-
   compatibility.md` lists them.
 - **The crate's own `#[test]` functions have not run under Rattle's harness.**

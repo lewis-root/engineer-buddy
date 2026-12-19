@@ -59,7 +59,7 @@ scripts/rattle-native.sh --libs-only  # stop after the libraries
 Seven minutes cold, eighteen seconds warm. `11-native-build.md` §3 explains why
 the six steps are run by hand: stage 1 has no `build` step.
 
-**With a stage-2 or later compiler (not built here):**
+**With a stage-2 or later compiler, through `build.sh` (not exercised here):**
 
 ```bash
 ./build.sh                      # Bazel: proved, optimised

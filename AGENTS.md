@@ -75,4 +75,15 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   4-14x slower than Node on compute while starting 95x faster.
 - Stage 2 (`compile_with_prover build/stage1/bootstrap build/stage2`) needs
   `rustup target add x86_64-unknown-linux-musl` for `build_image`, because the
-  container's `~/.cargo` gets wiped on restart.
+  container's `~/.cargo` gets wiped on restart. `build_image` runs Cargo
+  `--offline`; if it fails with "no matching package named serde_json", run
+  `cargo fetch --target x86_64-unknown-linux-musl` in `build/cargo/image` once.
+- Stages 2, 3 and 4 are built and kept in `/workspace/rattle-src/rattle/build/`.
+  Build the agent with the best one:
+  `scripts/rattle-native.sh --compiler /workspace/rattle-src/rattle/build/stage4/rattle`.
+  The script detects a `bodies` step and uses the optimizing path.
+- Stages 2-4 emit **byte-identical** binaries for this crate; `-O3` only speeds
+  up the compiler. Stage 1's `--baseline` output is 20-30x slower at runtime.
+- The prover needs `--logic-hashes`, a Bazel artifact (21 `hash_library.sh`
+  lines from `bazel/BUILD.bazel`'s `stated_logic`); without it even `logic`
+  refuses to run. `docs/06-verification.md` §5.1 has the details.
