@@ -64,7 +64,10 @@ scripts/rattle-native.sh --compiler /workspace/rattle-src/rattle/build/stage4/ra
 #    -> build/native/buddy (1.9 s cold, 0.27 s warm)
 #    stage 1 also works, and emits unoptimized code: scripts/rattle-native.sh
 
-# 3. Talk to a plain-HTTP model.
+# 3. Ask the prover (no Bazel; ~4 min cold, seconds warm).
+scripts/rattle-prove.sh      # contracts for the libraries, then the crate's theorems
+
+# 4. Talk to a plain-HTTP model.
 cp buddy.config.json .
 build/native/buddy doctor
 build/native/buddy -p "read rattle/src/json.rt and explain the parser"
@@ -127,10 +130,11 @@ do and do not say.
 ├── original/            the Node implementation, unmodified
 ├── rattle/              the Rattle implementation
 │   ├── src/             16 modules: the loop, the router, the tools, the policy
-│   ├── specs/Lib.antt   the contract vocabulary (empty: no contracts yet)
+│   ├── specs/Lib.antt   the contract vocabulary (empty: the claims need none yet)
 │   └── proofs/Lib.antt  the default tactic
 ├── bench/               microbenchmarks for both, and the comparison report
-├── scripts/             rattle-native.sh (the Rattle build), rustc-check.sh (the mirror)
+├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 108
+│                        tests), rattle-prove.sh (the prover), rustc-check.sh (the mirror)
 ├── build.sh             the stage-2 path: `rattle build`
 └── docs/                ten documents, including the two honest ones
 ```

@@ -107,48 +107,122 @@ $ build/stage4/rattle build --crate-name buddy --output /tmp/buddy ...
 error: this step's executable has no verdict, so it needs `--unproved`
 ```
 
-A verdict comes from `theorem`, which needs contracts and proofs. This crate has
-none — its contracts are prose in the module headers, and `spawn.rt` and
-`signals.rt` are `extern "C"` boundaries that no theorem covers — so:
+A verdict comes from `theorem`, which needs contracts and proofs. The crate now
+has both — `specs/Lib.antt` for the vocabulary, `proofs/Lib.antt` for the tactic,
+and `#[never_panics]` claims the prover checks — and §5.1 runs the steps and
+reports what they prove. What it cannot reach is the binary: `spawn.rt` and
+`signals.rt` are `extern "C"` boundaries that no theorem covers, and a proved
+function may not use a foreign unsafe one. So:
 
-- the contracts written in `rattle/src` are **unchecked text**;
-- `specs/Lib.antt` stays an empty vocabulary because nothing can discharge it;
+- the claims the prover checked are **proved**, and the controls in §5.1 show a
+  false one is rejected;
+- the *executable* still has no verdict, and `scripts/rattle-native.sh` passes
+  `--unproved` to say so;
 - the memory-safety properties in §2 are consequences of the *type system*,
   which the compiler enforced, not results of a proof.
 
 That distinction is the whole point of this document, so it is stated plainly:
 **a program that compiles under Rattle has been type-checked, not verified.**
 
-### 5.1 What it would take to drive the prover by hand
+### 5.1 The prover, driven by hand
 
 `rattle build` composes the proved path, and its steps can be run one at a time:
 `logic` (check the AnTT kernel), `contracts` (check `specs/`, write the `.rts`
-that dependents read), `theorem` (check `proofs/` and any `--spec`, write the
-theorem), `typing` (type check the theorem), `verdict` (link the theorems and
-compile). Attempting that here on a trivial crate stopped at the first step:
+that dependents read), `theorem` (check `proofs/` and the claims in the source),
+`typing`, `verdict` (link the theorems and compile). Bazel normally supplies two
+inputs and one layout; this port supplies all three itself:
+
+| what the steps need | what Bazel does | what the port does |
+| --- | --- | --- |
+| `--logic-hashes` | `bazel/hash_library.sh` over `stated_logic` | `scripts/logic_hashes.py`, over the same `logic/` and `antt/` libraries |
+| `--checked-logic` | the `logic` step's cache | `scripts/rattle-logic.sh`, which runs that step: 42 libraries, 20 s |
+| one layout for relative paths | a sandbox per action | `build/proof/tree`, one symlink per crate, every step run from its root |
+
+`scripts/rattle-prove.sh` runs the lot: the kernel, `contracts` for the seven
+library crates below (`core os access heap global alloc std`), then `theorem`
+for the crate. A crate's `.rts` records its inputs by path and is refused as
+stale when they stop resolving, which is why the tree exists: `core/src/lib.rt`
+and `buddy/src/main.rt` both resolve from its root.
 
 ```
-$ build/stage4/rattle contracts --crate-name t ... src/main.rt
-error: this step needs `--logic-hashes`
-$ build/stage4/rattle logic --crate-name t --output /tmp/pt/logic
-error: this step needs `--logic-hashes`
+$ scripts/rattle-prove.sh
+contracts core: ok      contracts heap: ok     contracts alloc: ok
+contracts os: ok        contracts global: ok   contracts std: ok
+contracts access: ok
+text       proved       config     proved
+json       proved       brain      proved
+diff       proved       policy     proved
+protocol   proved       tokens     proved
+whole crate: 11 foreign functions block a verdict
 ```
 
-`--logic-hashes` is not an output of any step: it is a declaration of the AnTT
-kernel — one line per library, each with a hash of its `.antt` files, written by
-`bazel/hash_library.sh` over the 21 libraries in `bazel/BUILD.bazel`'s
-`stated_logic`, plus one `--logic NAME=PATH` per library. Bazel produces it;
-the bootstrap produces it too, as `hash_logic` in `bootstrap/steps.sh`, but only
-for the compiler's own build. Reproducing it for an arbitrary crate is a matter
-of running that same shell loop, which is what a Bazel-free proof workflow would
-need. That is the remaining work in this area, and it is a tooling gap, not a
-property of the port.
+The library crates are not a formality: `contracts` checks every `.antt` in
+`core/specs` (328 files) and the impl proofs under `core/proofs/Impls`, and it
+runs the AnTT checker over each one. Core takes 20 s, std 31 s, the rest under
+6 s each; the cache makes a second run a no-op.
 
-The port would still not get a verdict for its *executable*, because
-`spawn.rt` and `signals.rt` are foreign: the rule is that a program calling
-foreign code needs foreign `axioms` or `proved = False`, and no theorem covers
-the result. What the port could get is a proved *library* crate for its pure
-modules, which is what `03-design.md` §4 proposes.
+`--only NAME` restricts `theorem` to the functions under one module and to the
+functions they call, which is what makes a per-module result meaningful: a pass
+means every goal in that closure was discharged, and a failure names the goal.
+Eight of the crate's modules pass, and the two that do not (`tools`, `agent`)
+fail with `no rule proves this statement: this makes or follows a raw pointer`,
+because their closure reaches the `extern "C"` block in `spawn.rt`.
+
+#### What was proved, and how the result was checked
+
+Two claims in the crate now carry `#[never_panics]`, which the prover checks
+rather than trusts:
+
+| claim | where | result |
+| --- | --- | --- |
+| `is_ident` never panics | `rattle/src/policy.rt` | proved |
+| `estimate_tokens` never panics | `rattle/src/tokens.rt` | proved, after the prover rejected the first version |
+
+A pass is only worth reporting if a failure is reported too, so both were run
+against a deliberately broken copy:
+
+```
+$ # is_ident with `if text.len() > 100 { panic!("control") }` added
+error: `policy-is_ident` has goals that proofs/ doesn't answer
+    goal panic!panic-allowed, line 55 : ... → (policy-is_ident-panics_only_if this-call args.text)
+
+$ # estimate_tokens with `whole + 1` changed to `chars + 1`
+error: `tokens-estimate_tokens` has goals that its tactic doesn't prove
+    goal add-allowed, line 41 : ((address_space target) ≤ (args.chars + 1)) → ...
+```
+
+The second control is the interesting one, because the same goal is what the
+prover raised against the **original** code. `estimate_tokens` was
+`(chars + 3) / 4`; on a `usize` within three of its maximum, `chars + 3`
+overflows, and Rattle's arithmetic panics on overflow. The claim was false, the
+prover said which goal was false, and the rewrite — `chars / 4`, plus one when
+there is a remainder — is total on every input and proved to be. This is the
+kind of bug the JS version cannot have and the Rust version could: it is a
+latent panic on an unreachable-in-practice argument, found by a proof obligation
+rather than by a test.
+
+Two facts about the setup are worth recording, since both were needed:
+
+- `#![targets("x86_64-linux")]` had to be added to `rattle/src/main.rt`. Without
+  it a `usize` is 32 bits or 64 at the prover's discretion, and `add-allowed`
+  goals cannot be discharged even when they are true.
+- the spec and the proofs are separate arguments to `theorem`: `--spec
+  Lib.antt=rattle/specs/Lib.antt --antt Lib.antt=rattle/proofs/Lib.antt`. Passing
+  the spec as `--antt` silently gives the prover an empty proof file, so the
+  default tactic in `proofs/Lib.antt` never runs.
+
+#### What a verdict would still need
+
+`theorem` over the whole crate stops at eleven functions in
+`spawn.rt` and `signals.rt` — `fork`, `execve`, `pipe`, `dup2`, `poll`, `read`,
+`close`, `waitpid`, `kill`, `_exit`, `signal` — declared `unsafe extern "C"`.
+The rule is that a proved function may not use a foreign unsafe one, and the
+whole agent loop calls them, so no theorem covers the binary and
+`scripts/rattle-native.sh` passes `--unproved` as it always has. Closing that
+gap means either writing `requires` clauses that the calls could satisfy (they
+take `*mut i32` and file descriptors, so the obligations are about the kernel's
+behaviour, not the crate's) or accepting that the syscall boundary is where
+proof stops. This port accepts the second and says so.
 
 ```bash
 cd /workspace/rattle-src/rattle && ./bootstrap.sh     # stages 0-5; hours

@@ -8,6 +8,7 @@
 //   buddy --version | --help
 
 #![dialect(Rust)]
+#![targets("x86_64-linux")]
 
 mod agent;
 mod approval;

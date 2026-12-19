@@ -50,6 +50,7 @@ pub fn parse_rule(text: &str) -> Option<Rule> {
     }
 }
 
+#[never_panics]
 fn is_ident(text: &str) -> bool {
     let mut chars = text.chars();
     match chars.next() {

@@ -100,10 +100,13 @@ one. The planned contracts, in priority order:
 | `agent::run` | `steps.len() <= max_steps + 1` | The loop terminates regardless of the model |
 | `http::decode_chunked` | output length `<=` sum of declared chunk sizes | A lying length cannot over-read |
 
-None of these contracts is written into the source yet. They are listed here and
-in `rattle/specs/Lib.antt` as the specification to be discharged; claiming them
-as verified without the compiler running would be dishonest, and
-`06-verification.md` records exactly what was and was not checked.
+Two claims are now in the source and discharged by the prover, and they are not
+from this table: `policy::is_ident` and `tokens::estimate_tokens` carry
+`#[never_panics]`, and `scripts/rattle-prove.sh` proves both. The table above
+stays a plan: each row needs a functional contract in `specs/Lib.antt`, and
+nothing is claimed until `theorem` returns 0 for it. `06-verification.md` §5.1
+records what was checked, how a false claim is rejected, and the overflow the
+prover found in `estimate_tokens` on the way.
 
 ## 5. What is unproved, and why
 

@@ -84,6 +84,22 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   The script detects a `bodies` step and uses the optimizing path.
 - Stages 2-4 emit **byte-identical** binaries for this crate; `-O3` only speeds
   up the compiler. Stage 1's `--baseline` output is 20-30x slower at runtime.
-- The prover needs `--logic-hashes`, a Bazel artifact (21 `hash_library.sh`
-  lines from `bazel/BUILD.bazel`'s `stated_logic`); without it even `logic`
-  refuses to run. `docs/06-verification.md` §5.1 has the details.
+- The prover needs `--logic-hashes`, which Bazel normally makes. This port makes
+  it without Bazel: `scripts/logic_hashes.py --args` (the 42 `--logic` words)
+  and `scripts/rattle-logic.sh` (runs the `logic` step, 20 s, caches the kernel).
+  `scripts/rattle-prove.sh` then does the rest: `contracts` for
+  `core os access heap global alloc std`, then `theorem` per module.
+- The proved steps only work from one root, because a `.rts` records its inputs
+  by relative path and is refused as stale when they stop resolving. The script
+  builds `build/proof/tree` with a symlink per crate and runs everything there.
+- `theorem` takes the crate's specs as `--spec NAME=PATH` and its proofs as
+  `--antt NAME=PATH`; swapping them silently gives an empty proof file.
+  `--only MODULE` limits the proof to that module's call closure, which is how a
+  module-sized result is obtained; `--trial` reports without writing a theorem.
+- `#![targets("x86_64-linux")]` is needed in `rattle/src/main.rt` for any
+  arithmetic goal, otherwise `usize` may be 32 bits and `add-allowed` fails.
+- The binary cannot get a verdict: 11 libc functions in `spawn.rt`/`signals.rt`
+  are `unsafe extern "C"`, and a proved function may not use a foreign unsafe
+  one. `scripts/rattle-prove.sh --full` prints them. `docs/06-verification.md`
+  §5.1 has the results, including the overflow the prover found in
+  `tokens::estimate_tokens`.

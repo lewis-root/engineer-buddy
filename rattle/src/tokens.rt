@@ -32,8 +32,13 @@ impl Usage {
 }
 
 /// chars → tokens, rounded up so an estimate never under-reports.
+///
+/// `#[never_panics]` is a claim the prover checks: `chars / 4` is at most
+/// `(2^64 - 1) / 4`, so adding one cannot overflow, and `4` is not zero.
+#[never_panics]
 pub fn estimate_tokens(chars: usize) -> usize {
-    (chars + 3) / 4
+    let whole = chars / 4;
+    if chars % 4 == 0 { whole } else { whole + 1 }
 }
 
 /// Pull usage out of a gateway JSON body. Handles OpenAI-compatible
