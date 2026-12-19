@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { truncate } from '../util.js';
+import { baseSpawnEnv, truncate } from '../util.js';
 import { enabledPlugins, pluginKindDirs } from '../plugins.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -130,11 +130,12 @@ export function runUserTool(entry, args = {}, { root = process.cwd(), timeoutMs 
     try {
       const over = sandbox ? sandbox.spawnOverrides(root) : null;
       const argv = [USER_RUNTIME, entry.indexPath, JSON.stringify(args ?? {}), root];
+      const baseEnv = over ? baseSpawnEnv() : process.env;
       if (over?.prefix) {
         const line = [process.execPath, ...argv].map(shQuote).join(' ');
-        child = spawn(`${over.prefix} ${line}`, { cwd: root, shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...over.env } });
+        child = spawn(`${over.prefix} ${line}`, { cwd: root, shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...baseEnv, ...over.env } });
       } else {
-        child = spawn(process.execPath, argv, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...(over?.env || {}) } });
+        child = spawn(process.execPath, argv, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...baseEnv, ...(over?.env || {}) } });
       }
     } catch (e) {
       resolve(`ERROR (${entry.name}): could not spawn sandbox — ${truncate(e.message, 200)}`);

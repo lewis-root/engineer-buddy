@@ -46,10 +46,10 @@ export async function runSelfAudit({ root = process.cwd(), version = '' } = {}) 
 
   if (runtime) {
     if (!runtime.sandbox.networkIsolated) {
-      add('high', 'Model-driven commands are not network-isolated', `sandbox=${runtime.sandbox.mode} backend=${runtime.sandbox.backend}`, 'Install bubblewrap (bwrap) on Linux, or run /sandbox profile in a container. Do not claim isolation.');
+      add('high', 'Model-driven commands are not network-isolated', `sandbox=${runtime.sandbox.mode} backend=${runtime.sandbox.backend}`, 'Install bubblewrap (bwrap) on Linux or use macOS sandbox-exec; on Windows use /sandbox profile in a container. Do not claim isolation.');
     }
     if (!runtime.sandbox.filesystemRestricted && runtime.sandbox.mode !== 'off') {
-      add('high', 'Sandbox mode is on but filesystem writes are not confined', `backend=${runtime.sandbox.backend}`, 'Use bubblewrap or a container backend; the unshare fallback only isolates the network.');
+      add('high', 'Sandbox mode is on but filesystem writes are not confined', `backend=${runtime.sandbox.backend}`, 'Use bubblewrap or macOS sandbox-exec; the unshare fallback only isolates the network. A container is the strongest option.');
     }
     if (!runtime.tools.some((t) => t.name === 'workspace_add')) {
       add('medium', 'No workspace_add tool in the live registry', 'runtime.tools lacks workspace_add', 'Register workspace_add in buildLocalTools so cross-directory review does not require a relaunch.');

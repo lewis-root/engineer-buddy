@@ -44,7 +44,7 @@ export async function buildRuntimeCapabilities({ root = process.cwd(), version =
     enabled: sandboxActive,
     backend: sandbox?.backend || 'none',
     filesystemRestricted: sandboxActive && Boolean(sandbox?.fsRestricted),
-    networkIsolated: sandboxActive && Boolean(sandbox?.capability?.ok),
+    networkIsolated: sandboxActive && Boolean(sandbox?.networkIsolated ?? sandbox?.capability?.ok),
     detail: sandbox?.capability?.detail || null,
     bindRoots: Array.isArray(sandbox?.bindRoots) ? sandbox.bindRoots : [],
   };

@@ -157,7 +157,7 @@ export const SLASH_DESCRIPTIONS = {
   resume: 'Resume a saved session',
   status: 'Session stats',
   yolo: 'Toggle auto-approval (careful)',
-  sandbox: 'on | off | profile | workspace-read | workspace-write | danger-full-access — policy for model-driven bash; profile prints the docker/podman boundary',
+  sandbox: 'on | off | profile | workspace-read | workspace-write | danger-full-access — policy for model-driven bash; uses bwrap or sandbox-exec when available; profile prints the docker/podman boundary',
   quit: 'Leave',
   exit: 'Leave',
 };
@@ -292,7 +292,12 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   // empty HOME dir ensured, enabled state read from settings. The bash tool
   // reads it on every call; /sandbox flips the same object mid-session.
   const sandbox = makeSandboxContext(root);
-  sandbox.mode = resolveSandboxMode(getChatSetting(root, 'sandbox', false));
+  // Default to the safe mode only when this machine has a filesystem-confining backend.
+  // An explicit /sandbox off (or false in settings) is still honoured.
+  const savedSandbox = getChatSetting(root, 'sandbox', null);
+  sandbox.mode = savedSandbox == null
+    ? (sandbox.fsRestricted ? 'workspace-write' : 'off')
+    : resolveSandboxMode(savedSandbox);
   sandbox.bindRoots = [
     { path: scope.root, mode: 'rw' },
     ...[...scope.extra.entries()].map(([alias, repo]) => ({ path: repo.root, mode: scope.rootMode(alias) })),

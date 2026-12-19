@@ -299,7 +299,8 @@ test('sandbox on/off persists through the settings round-trip', () => {
 test('source asserts: makeScopeAndTools reads the persisted flag, threads the ctx, and the flip is live', () => {
   const repl = fs.readFileSync(new URL('../src/terminal/repl.js', import.meta.url), 'utf8');
   assert.match(repl, /makeSandboxContext\(root\)/, 'context built once per session');
-  assert.match(repl, /resolveSandboxMode\(getChatSetting\(root, 'sandbox', false\)\)/, 'mode comes from settings');
+  assert.match(repl, /const savedSandbox = getChatSetting\(root, 'sandbox', null\)/, 'mode comes from settings');
+  assert.match(repl, /savedSandbox == null[\s\S]*sandbox\.fsRestricted \? 'workspace-write' : 'off'/, 'no setting defaults to the safe mode only when a backend exists');
   assert.match(repl, /buildLocalTools\(\{ scope, todoState, sandbox, lspEnabled: lspInfo\.on, lspServers: lspInfo\.servers \}\)/, 'bash tool sees the ctx (v0.62.0: the LSP knob rides the same call');
   assert.match(repl, /setChatSetting\(root, 'sandbox', sandboxCtx\.mode\)/, '/sandbox persists the mode');
   assert.match(repl, /dockerProfile\(\{ root \}\)/, '/sandbox profile prints the strong option');

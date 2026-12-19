@@ -239,9 +239,9 @@ export function runBash(cmd, { cwd = process.cwd(), timeoutMs = 180000, maxOutpu
     const finish = (code) => {
       clearTimeout(killer);
       if (signal) signal.removeEventListener('abort', onAbort);
-      resolve({ ok: !timedOut && code === 0, code, stdout: truncate(out, maxOutputChars), stderr: truncate(err, maxOutputChars), durationMs: Date.now() - t0, timedOut, interrupted: Boolean(signal?.aborted), command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix), sandboxMode: sandbox.mode || null } : {}) });
+      resolve({ ok: !timedOut && code === 0, code, stdout: truncate(out, maxOutputChars), stderr: truncate(err, maxOutputChars), durationMs: Date.now() - t0, timedOut, interrupted: Boolean(signal?.aborted), command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix), sandboxMode: sandbox.mode || null, sandboxFsRestricted: Boolean(sandbox.filesystemRestricted) } : {}) });
     };
-    child.on('error', (e) => { clearTimeout(killer); resolve({ ok: false, code: -1, stdout: truncate(out, maxOutputChars), stderr: e.message, durationMs: Date.now() - t0, timedOut, command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix), sandboxMode: sandbox.mode || null } : {}) }); });
+    child.on('error', (e) => { clearTimeout(killer); resolve({ ok: false, code: -1, stdout: truncate(out, maxOutputChars), stderr: e.message, durationMs: Date.now() - t0, timedOut, command, ...(sandbox ? { sandboxed: true, netOff: Boolean(sandbox.prefix), sandboxMode: sandbox.mode || null, sandboxFsRestricted: Boolean(sandbox.filesystemRestricted) } : {}) }); });
     child.on('close', finish);
   });
 }
@@ -592,7 +592,11 @@ function fs_write(abs, content) { fs.writeFileSync(abs, String(content), 'utf8')
 function fmtResult(r) {
   // [sandbox] tag only when the sandbox actually bound — plain runs stay
   // byte-identical to the pre-sandbox output.
-  const tag = r.sandboxed ? (r.netOff ? ` [sandbox: ${r.sandboxMode || 'on'} · net off · home restricted]` : ` [sandbox: ${r.sandboxMode || 'on'} · home only]`) : '';
+  const tag = r.sandboxed
+    ? (r.netOff
+      ? ` [sandbox: ${r.sandboxMode || 'on'} · net off · ${r.sandboxFsRestricted ? 'fs confined' : 'home restricted'}]`
+      : ` [sandbox: ${r.sandboxMode || 'on'} · home only]`)
+    : '';
   if (r.ok) return `exit 0 (${(r.durationMs / 1000).toFixed(1)}s)${tag}\n${r.stdout || '(no stdout)'}${r.stderr ? `\n[stderr]\n${r.stderr}` : ''}`;
   return `exit ${r.code}${r.timedOut ? ' (TIMED OUT)' : ''} in ${(r.durationMs / 1000).toFixed(1)}s${tag}\n${r.stdout ? `[stdout]\n${r.stdout}\n` : ''}${r.stderr ? `[stderr]\n${r.stderr}` : ''}`;
 }
@@ -1182,10 +1186,15 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
         // Live getter: /sandbox toggles mid-session and the next system-prompt
         // build already tells the model the boundary changed.
         if (!sandbox || !sandbox.enabled) return base;
-        const scopeNote = sandbox.mode === 'workspace-read'
-          ? 'The workspace is READ-ONLY: commands that write files will fail.'
-          : 'The workspace is writable; the host filesystem is read-only.';
-        return `${base} SANDBOX IS ON (${sandbox.mode}): every run has NO network (DNS/sockets fail instantly) and HOME is an empty sandbox dir — do not attempt fetches or network diagnostics. ${scopeNote}`;
+        const scopeNote = sandbox.fsRestricted
+          ? (sandbox.mode === 'workspace-read'
+            ? 'The workspace is READ-ONLY: commands that write files will fail.'
+            : 'The workspace is writable; the host filesystem is read-only.')
+          : 'Filesystem writes are NOT confined by this backend; only HOME is restricted.';
+        const netNote = sandbox.networkIsolated
+          ? 'every run has NO network (DNS/sockets fail instantly)'
+          : 'network is NOT isolated on this backend';
+        return `${base} SANDBOX IS ON (${sandbox.mode}): ${netNote} and HOME is an empty sandbox dir — do not attempt fetches or network diagnostics. ${scopeNote}`;
       },
       args: '{"command":"npm test","cwd":"other"}',
       // v0.64.1: the GATE is per command (riskyWhen) — reads/tests/builds run

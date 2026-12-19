@@ -1,23 +1,34 @@
 // sandbox.js — policy for model-driven child processes.
 //
 // Modes: off · workspace-read · workspace-write · danger-full-access.
-// bubblewrap is preferred (host read-only, workspace/extra roots bound by
-// mode, network off). Without bwrap the honest fallback is `unshare -rn`
-// (network off, restricted HOME) and the status says filesystem writes are
-// NOT confined. danger-full-access is explicit and never silent.
+//
+// Backends, strongest first:
+//   bwrap        Linux — filesystem write confinement + no network + PID/IPC
+//                isolation. Host is read-only; workspace/extra roots are
+//                re-bound by mode; HOME is an empty sandbox directory.
+//   sandbox-exec macOS — SBPL profile denies network and writes outside the
+//                workspace/temp; host secrets are hidden from reads.
+//   unshare      Linux fallback — network namespace only; HOME is restricted,
+//                but filesystem writes are NOT confined (reported honestly).
+//   home-only    no kernel boundary — restricted HOME only; the status and
+//                self-audit say so. Windows currently lands here because
+//                there is no dependency-free native filesystem sandbox.
+//
+// danger-full-access is explicit and never silent.
 //
 // What sandbox does NOT cover (said out loud, not buried): the approval-gated
 // tools (fs_write, git_write, http, web_*) have their own gates and policy
 // paths; the user's own `!` shell passthrough is deliberately NEVER sandboxed
-// (the human typed it); other operating systems get a degraded, clearly
-// labelled mode (restricted HOME only) because unshare is Linux-only.
-// For a hard boundary the docs ship a docker/podman profile — containers are
-// the strong option; this namespace sandbox is the zero-dep everyday one.
+// (the human typed it); LSP and MCP servers are host child processes. For a
+// hard boundary the docs ship a docker/podman profile — containers remain the
+// strongest option; this is the zero-dep everyday boundary.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const UNSHARE_PREFIX = 'unshare -rn';
+const MAC_PROFILE = 'sandbox.sb';
 
 export const SANDBOX_MODES = ['off', 'workspace-read', 'workspace-write', 'danger-full-access'];
 
@@ -91,7 +102,7 @@ export function detectBubblewrap({ run, platform = process.platform } = {}) {
   });
   let r;
   try {
-    r = runner('bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc true');
+    r = runner('bwrap --unshare-net --unshare-pid --ro-bind / / --dev /dev --proc /proc true');
   } catch (e) {
     return { ok: false, kind: 'none', detail: `bwrap probe failed: ${e.message}` };
   }
@@ -100,10 +111,30 @@ export function detectBubblewrap({ run, platform = process.platform } = {}) {
   return { ok: false, kind: 'none', detail: `bwrap unusable here (${why})` };
 }
 
+/** Probe macOS `sandbox-exec` with a minimal valid profile. */
+export function detectMacSandbox({ run, platform = process.platform } = {}) {
+  if (platform !== 'darwin') return { ok: false, kind: 'none', detail: 'sandbox-exec is macOS-only' };
+  const runner = run || ((cmd) => {
+    try { return spawnSync(cmd, { shell: true, timeout: 5000 }); } catch (e) { return { status: null, error: e }; }
+  });
+  let r;
+  try {
+    r = runner(`sandbox-exec -p '(version 1)(allow default)' true`);
+  } catch (e) {
+    return { ok: false, kind: 'none', detail: `sandbox-exec probe failed: ${e.message}` };
+  }
+  if (r && r.status === 0) return { ok: true, kind: 'sandbox-exec', detail: 'sandbox-exec verified: network and write profile enforceable' };
+  const why = r && r.error ? r.error.message : r && r.status != null ? `exit ${r.status}` : 'no result';
+  return { ok: false, kind: 'none', detail: `sandbox-exec unusable here (${why})` };
+}
+
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const sbplQuote = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 /** Build a bubblewrap command prefix. The host is mounted read-only; the
- *  workspace root and each mounted root are re-bound with their own mode. */
+ *  workspace root and each mounted root are re-bound with their own mode.
+ *  `--unshare-all`-equivalent namespaces, a fresh session, dropped caps, and
+ *  empty /tmp make the boundary useful without a container daemon. */
 export function bwrapPrefix({ root, cwd = root, home, roots = [], mode = 'workspace-write' } = {}) {
   const binds = [];
   const seen = new Set();
@@ -121,12 +152,51 @@ export function bwrapPrefix({ root, cwd = root, home, roots = [], mode = 'worksp
     if (!seen.has(absHome)) binds.push(`--bind ${shQuote(absHome)} ${shQuote(absHome)}`);
   }
   return [
-    'bwrap --die-with-parent --unshare-net',
-    '--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp',
+    'bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup --new-session --cap-drop ALL',
+    '--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /home --tmpfs /root --tmpfs /run/user',
     ...binds,
     `--chdir ${shQuote(path.resolve(cwd || root))}`,
     '--',
   ].join(' ');
+}
+
+/** macOS SBPL profile: network denied; writes only under the workspace,
+ *  mounted roots, sandbox HOME and OS temp dirs; common credential dirs are
+ *  read-denied unless they sit inside the workspace. */
+export function macSandboxProfile({ root, home, roots = [], mode = 'workspace-write', hostHome = os.homedir() } = {}) {
+  const readOnly = mode === 'workspace-read';
+  const writePaths = [home, '/tmp', '/private/tmp', '/var/tmp', '/dev', '/private/var/folders'].filter(Boolean);
+  if (!readOnly) writePaths.unshift(root);
+  for (const r of roots) {
+    if (!r?.path) continue;
+    const abs = path.resolve(String(r.path));
+    if (!readOnly && r.mode !== 'ro') writePaths.push(abs);
+  }
+  const outsideWorkspace = (p) => root && !path.resolve(root).startsWith(`${path.resolve(p)}${path.sep}`) && path.resolve(root) !== path.resolve(p);
+  const secretDirs = ['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config/gcloud']
+    .map((p) => path.join(hostHome, p))
+    .filter(outsideWorkspace);
+  const secretFiles = ['.netrc', '.git-credentials']
+    .map((p) => path.join(hostHome, p))
+    .filter(outsideWorkspace);
+  return [
+    '(version 1)',
+    '(allow default)',
+    '(deny network*)',
+    '(deny file-write*)',
+    ...writePaths.map((p) => `(allow file-write* (subpath ${sbplQuote(path.resolve(p))}))`),
+    ...secretDirs.map((p) => `(deny file-read* (subpath ${sbplQuote(p)}))`),
+    ...secretFiles.map((p) => `(deny file-read* (literal ${sbplQuote(p)}))`),
+  ].join('\n');
+}
+
+/** Write the macOS profile beside the sandbox HOME and return its path. */
+export function ensureMacSandboxProfile(root, opts = {}) {
+  const dir = path.join(root, '.buddy', 'sandbox');
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, MAC_PROFILE);
+  writeFileSync(file, `${macSandboxProfile({ root, ...opts })}\n`, 'utf8');
+  return file;
 }
 
 /** Create (once) and return the sandbox HOME for a project root. */
@@ -136,26 +206,45 @@ export function ensureSandboxHome(root) {
   return home;
 }
 
+/** Choose the strongest backend this machine can actually run. */
+function selectSandboxBackend({ platform, probe, bwrapProbe, macProbe }) {
+  if (probe) {
+    // Tests inject the unshare probe; never silently upgrade to another
+    // backend behind their back.
+    const cap = detectSandboxCapability({ platform, run: probe });
+    return cap.ok
+      ? { backend: 'unshare', capability: cap, fsRestricted: false, networkIsolated: true }
+      : { backend: 'home-only', capability: cap, fsRestricted: false, networkIsolated: false };
+  }
+  const bwrap = detectBubblewrap({ platform, ...(bwrapProbe ? { run: bwrapProbe } : {}) });
+  if (bwrap.ok) return { backend: 'bwrap', capability: bwrap, fsRestricted: true, networkIsolated: true };
+  const mac = detectMacSandbox({ platform, ...(macProbe ? { run: macProbe } : {}) });
+  if (mac.ok) return { backend: 'sandbox-exec', capability: mac, fsRestricted: true, networkIsolated: true };
+  const cap = detectSandboxCapability({ platform });
+  if (cap.ok) return { backend: 'unshare', capability: cap, fsRestricted: false, networkIsolated: true };
+  // Keep the stronger backend's failure in the report: "bwrap installed but
+  // user namespaces are off" is more actionable than the unshare symptom.
+  if (bwrap.detail) cap.detail = `${cap.detail}; ${bwrap.detail}`;
+  return { backend: 'home-only', capability: cap, fsRestricted: false, networkIsolated: false };
+}
+
 /**
  * The live sandbox context: one object, created at REPL startup (state read
  * from settings), threaded into buildLocalTools, mutated by /sandbox.
  * The bash tool reads `enabled` on every call — no rebuild needed.
  */
-export function makeSandboxContext(root, { platform = process.platform, probe, mode = 'off' } = {}) {
-  const cap = detectSandboxCapability({ platform, ...(probe ? { run: probe } : {}) });
-  // A real filesystem boundary needs bubblewrap. Do not silently substitute
-  // it when a caller injected an unshare probe (tests pin that contract).
-  const bwrap = probe ? { ok: false, kind: 'none', detail: 'bwrap probe skipped (injected probe)' } : detectBubblewrap({ platform });
+export function makeSandboxContext(root, { platform = process.platform, probe, bwrapProbe, macProbe, mode = 'off' } = {}) {
+  const selected = selectSandboxBackend({ platform, probe, bwrapProbe, macProbe });
   const home = ensureSandboxHome(root);
-  const prefix = sandboxPrefix(platform);
   const ctx = {
     mode: resolveSandboxMode(mode),
     platform,
     root: path.resolve(root),
     home,
-    capability: bwrap.ok ? bwrap : cap,
-    backend: bwrap.ok ? 'bwrap' : cap.ok ? 'unshare' : 'home-only',
-    fsRestricted: bwrap.ok,
+    capability: selected.capability,
+    backend: selected.backend,
+    fsRestricted: selected.fsRestricted,
+    networkIsolated: selected.networkIsolated,
     bindRoots: [{ path: path.resolve(root), mode: 'rw' }],
     get enabled() {
       return this.mode === 'workspace-read' || this.mode === 'workspace-write';
@@ -166,19 +255,35 @@ export function makeSandboxContext(root, { platform = process.platform, probe, m
     /** Full spawn-time overrides for runBash, or null when sandbox cannot bind. */
     spawnOverrides(cwd = this.root) {
       if (!this.enabled) return null;
-      if (bwrap.ok) {
+      if (this.backend === 'bwrap') {
         return {
           env: sandboxEnvOverrides(this.home),
           prefix: bwrapPrefix({ root: this.root, cwd, home: this.home, roots: this.bindRoots, mode: this.mode }),
           mode: this.mode,
           filesystemRestricted: true,
+          networkIsolated: true,
+        };
+      }
+      if (this.backend === 'sandbox-exec') {
+        const profile = ensureMacSandboxProfile(this.root, {
+          home: this.home,
+          roots: this.bindRoots,
+          mode: this.mode,
+        });
+        return {
+          env: sandboxEnvOverrides(this.home),
+          prefix: `sandbox-exec -f ${shQuote(profile)}`,
+          mode: this.mode,
+          filesystemRestricted: true,
+          networkIsolated: true,
         };
       }
       return {
         env: sandboxEnvOverrides(this.home),
-        prefix: cap.ok ? prefix : null,
+        prefix: this.backend === 'unshare' ? UNSHARE_PREFIX : null,
         mode: this.mode,
         filesystemRestricted: false,
+        networkIsolated: this.backend === 'unshare',
       };
     },
   };
@@ -204,10 +309,12 @@ export function renderSandboxStatus(ctx, { colored = (s) => s } = {}) {
     return lines.join('\n');
   }
   if (ctx.enabled) {
-    const net = ctx.capability.ok
+    const net = ctx.networkIsolated
       ? ctx.backend === 'bwrap'
         ? 'off (bwrap --unshare-net)'
-        : 'off (netns: unshare -rn)'
+        : ctx.backend === 'sandbox-exec'
+          ? 'off (sandbox-exec deny network*)'
+          : 'off (netns: unshare -rn)'
       : 'UNAVAILABLE — network NOT isolated';
     const fs = ctx.fsRestricted
       ? ctx.mode === 'workspace-read'
@@ -215,9 +322,14 @@ export function renderSandboxStatus(ctx, { colored = (s) => s } = {}) {
         : 'filesystem confined: host read-only, workspace writable'
       : 'filesystem NOT confined (HOME is still empty)';
     lines.push(`  sandbox: ${colored(`ON (${ctx.mode})`)} — bash network ${net}; ${fs}`);
+    lines.push(`  backend: ${ctx.backend}${ctx.capability?.detail ? ` — ${ctx.capability.detail}` : ''}`);
     lines.push(`  HOME: ${ctx.home} (empty sandbox dir, secrets absent)`);
-    if (!ctx.capability.ok) lines.push(`  ${ctx.capability.detail}`);
-    if (!ctx.fsRestricted) lines.push('  for a real filesystem boundary install bubblewrap (bwrap) or use /sandbox profile (docker/podman)');
+    if (!ctx.networkIsolated && ctx.capability?.detail) lines.push(`  ${ctx.capability.detail}`);
+    if (!ctx.fsRestricted) {
+      lines.push(ctx.platform === 'win32'
+        ? '  Windows has no native filesystem backend in this release; use /sandbox profile (docker/podman) for a hard boundary'
+        : '  for a real filesystem boundary install bubblewrap (bwrap) on Linux (and enable unprivileged user namespaces), or use /sandbox profile (docker/podman)');
+    }
   } else {
     lines.push('  sandbox: off — bash runs with the usual blocklist + gates only (/sandbox on)');
   }
@@ -234,14 +346,16 @@ export function dockerProfile({ root = '.', image = 'node:22-bookworm-slim' } = 
     '  Strong option — run Buddy inside a container (hard boundary, not just namespaces):',
     '',
     '  docker:',
-    `    docker run --rm -it --network none \\`,
+    `    docker run --rm -it --network none --read-only --cap-drop ALL \\`,
+    `      --security-opt no-new-privileges --tmpfs /tmp:rw,exec \\`,
     `      -v ${root}:/work -w /work \\`,
     `      -e HOME=/tmp/sandbox-home \\`,
     `      ${image} \\`,
     `      node src/index.js`,
     '',
     '  podman (rootless by default):',
-    `    podman run --rm -it --network none \\`,
+    `    podman run --rm -it --network none --read-only --cap-drop ALL \\`,
+    `      --security-opt no-new-privileges --tmpfs /tmp:rw,exec \\`,
     `      -v ${root}:/work -w /work \\`,
     `      -e HOME=/tmp/sandbox-home \\`,
     `      ${image} \\`,

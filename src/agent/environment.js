@@ -47,7 +47,7 @@ function sandboxLine(sandbox) {
   if (!sandbox.enabled) return 'off (/sandbox on enables the model-command sandbox)';
   const backend = sandbox.backend || sandbox.capability?.kind || 'unknown';
   const mode = sandbox.mode || 'workspace-write';
-  const net = sandbox.capability?.ok ? 'network off' : 'network NOT isolated';
+  const net = (sandbox.networkIsolated ?? sandbox.capability?.ok) ? 'network off' : 'network NOT isolated';
   const fs = sandbox.fsRestricted ? 'writes confined to workspace/temp' : 'filesystem not confined';
   return `${mode} · ${backend} · ${net} · ${fs}`;
 }
@@ -121,6 +121,7 @@ export function runtimeEnvironment({ root = process.cwd(), sandbox = null, now =
           backend: sandbox.backend || sandbox.capability?.kind || 'unknown',
           capability: sandbox.capability || null,
           filesystemRestricted: Boolean(sandbox.fsRestricted),
+          networkIsolated: Boolean(sandbox.networkIsolated ?? sandbox.capability?.ok),
         }
       : null,
   };

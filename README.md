@@ -33,7 +33,7 @@ node src/index.js
 npm link
 ```
 
-Honest absences: voice dictation (`Ctrl+G`) needs a recorder that is not a standard Windows fixture, and the `unshare` network sandbox is Linux-only. Both report their absence; neither claims to work when it cannot. Shell policy is identical on every OS, and every project keeps its state in `.buddy/` at the repo root — no registry writes.
+Honest absences: voice dictation (`Ctrl+G`) needs a recorder that is not a standard Windows fixture, and the native filesystem sandbox is Linux (`bwrap`) or macOS (`sandbox-exec`) only. Windows falls back to an empty `HOME` with no kernel boundary and says so in `/sandbox` and `doctor`. Shell policy is identical on every OS, and every project keeps its state in `.buddy/` at the repo root — no registry writes.
 
 ## What it does
 
@@ -84,6 +84,17 @@ npm run test:ci
 ```
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
+
+## What changed in 0.71.0
+
+This release turns `/sandbox` from a network-namespace toggle into a real boundary where the operating system supports one.
+
+- **Bubblewrap is the Linux backend.** `bwrap` gets a read-only host, a writable workspace and extra roots bound by mode, a hidden host `HOME`, empty `/tmp`, no network, separate PID/IPC/UTS/cgroup namespaces, dropped capabilities and a fresh session. The old `unshare -rn` remains an honest fallback: network only, filesystem writes reported as **not** confined.
+- **macOS gets `sandbox-exec`.** A generated SBPL profile denies network and writes outside the workspace, mounted roots, sandbox `HOME` and OS temp dirs; common credential directories (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.config/gcloud`) are read-denied unless they sit inside the workspace.
+- **Safe by default when a backend exists.** With no saved setting, a machine that can run `bwrap` or `sandbox-exec` starts in `workspace-write`; an explicit `/sandbox off` is still honoured. A machine with no backend stays off and says why.
+- **No secret inheritance.** Sandboxed `test` runs and user tools now use the same `PATH`/`HOME`/locale allowlist as `bash`, instead of inheriting the parent's full environment.
+- **Honest Windows.** There is no dependency-free native filesystem sandbox on Windows yet; `/sandbox`, `doctor` and the runtime manifest report `home-only`, never a false claim of isolation. The documented container profile is the strong option there.
+- **Tests.** The suite is **1,822 pass · 0 fail · 9 environment skips**, including bwrap command shape, macOS profile generation, backend selection, and an env-scrub regression for sandboxed test runs.
 
 ## What changed in 0.70.0
 

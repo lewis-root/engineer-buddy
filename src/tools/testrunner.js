@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { baseSpawnEnv } from '../util.js';
 
 const OUT_TAIL = 6000;
 const DEFAULT_TIMEOUT_MS = 120000;
@@ -237,9 +238,12 @@ const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 /** Spawn a runner under the session sandbox when one is active. */
 function spawnRunner(cmd, args, { cwd, timeoutMs, env, sandbox = null } = {}) {
   const over = sandbox ? sandbox.spawnOverrides(cwd) : null;
-  if (!over?.prefix) return spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: timeoutMs, env: { ...env, ...(over?.env || {}) } });
+  // A sandboxed run never inherits the parent's secrets. The base env is the
+  // same allowlist bash/user tools get; unsandboxed runs keep the caller env.
+  const base = over ? baseSpawnEnv() : env;
+  if (!over?.prefix) return spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: timeoutMs, env: { ...base, ...(over?.env || {}) } });
   const line = [cmd, ...args].map(shellQuote).join(' ');
-  return spawnSync(`${over.prefix} ${line}`, { cwd, encoding: 'utf8', timeout: timeoutMs, shell: true, env: { ...env, ...over.env } });
+  return spawnSync(`${over.prefix} ${line}`, { cwd, encoding: 'utf8', timeout: timeoutMs, shell: true, env: { ...base, ...over.env } });
 }
 
 export function createTestTool({ root = process.cwd(), timeoutMs = DEFAULT_TIMEOUT_MS, sandbox = null, scope = null } = {}) {
