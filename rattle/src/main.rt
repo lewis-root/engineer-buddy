@@ -23,6 +23,7 @@ mod protocol;
 mod repl;
 mod repomap;
 mod shell;
+mod signals;
 mod spawn;
 mod text;
 mod tokens;
@@ -73,6 +74,8 @@ fn main() {
         .display()
         .to_string();
 
+    crate::signals::install();
+
     let created = crate::harness::ensure(&root);
     if !created.is_empty() {
         eprintln!("[buddy] harness: created {}", created.join(", "));
@@ -95,7 +98,9 @@ fn main() {
         // `init` exists so a script can scaffold without starting a session;
         // the same call already runs at startup for every other command.
         Some("init") => {
-            let created = crate::harness::ensure(&root);
+            crate::signals::install();
+
+    let created = crate::harness::ensure(&root);
             if created.is_empty() {
                 println!("harness already present in {}/{}/", root, crate::harness::HARNESS_DIR);
             } else {
@@ -180,6 +185,7 @@ fn interactive(config: &Config, root: &str) {
 }
 
 fn one_shot(config: &Config, root: &str, task: &str) {
+    crate::signals::clear();
     let mut router = Router::from_config(config);
     let dispatcher = dispatcher(root, config);
     let harness = crate::harness::load(root);

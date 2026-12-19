@@ -90,7 +90,9 @@ dispatch, file write, verification — end to end. Results: `08-benchmarks.md`,
 **`tests/e2e_loop.mjs`** (Node, no network): the whole loop on both
 implementations against a scripted model — read, edit, finish — plus the same
 task with writes not approved, where neither implementation may touch the file.
-Current result: **12/12 checks pass**; on the first turn the port's prompt is
+Add `--signals` for two more checks: the run is interrupted mid-call and must
+stop at the next step boundary with a "cancelled" line instead of hanging
+(14/14 with the flag). Current result: **12/12 checks pass**; on the first turn the port's prompt is
 5,379 bytes against the original's 15,514 for the same task, which is the
 context gap in one number.
 

@@ -185,6 +185,17 @@ pub fn run(
     let mut ledger = Ledger::new();
 
     for index in 1..=config.max_steps {
+        // A stop is only safe at a step boundary: the previous step's writes
+        // have landed, and nothing is half-applied.
+        if crate::signals::interrupted() {
+            return RunResult {
+                finished: false,
+                result: None,
+                steps,
+                ledger,
+                failure: Some("cancelled: interrupted by SIGINT at a step boundary".to_string()),
+            };
+        }
         let (step, model, gateway, latency_ms, repaired) = match ask_step(router, &mut history, config, &mut ledger) {
             Ok(parts) => parts,
             Err(error) => {

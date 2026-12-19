@@ -64,14 +64,14 @@ function ollamaBody(content, promptTokens) {
  * Start the server. Returns `{ url, calls, close }`, where `calls` is one entry
  * per model request: `{ dialect, promptBytes, promptTokens, reply }`.
  */
-export async function startFakeModel({ policy = defaultPolicy, captureRaw = false } = {}) {
+export async function startFakeModel({ policy = defaultPolicy, captureRaw = false, delayMs = 0 } = {}) {
   const calls = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       let payload = {};
       try {
         payload = JSON.parse(raw || '{}');
@@ -84,6 +84,7 @@ export async function startFakeModel({ policy = defaultPolicy, captureRaw = fals
       const promptTokens = estimateTokens(messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))).join('\n'));
       const dialect = req.url.includes('/api/chat') ? 'ollama' : 'openai';
       calls.push({ dialect, path: req.url, promptBytes: raw.length, promptTokens, reply: content, ...(captureRaw ? { raw } : {}) });
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
       const body = dialect === 'ollama' ? ollamaBody(content, promptTokens) : openAiBody(content, promptTokens);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(body));

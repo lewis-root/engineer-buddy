@@ -62,11 +62,12 @@ and 30 external toolchain binaries.
 
 These are inside modules that exist, and are the first things to fix:
 
-1. **Cancellation.** The Node loop checks an `AbortSignal` at every step
-   boundary. The Rattle loop has no signal hook, so Ctrl+C is unhandled. The
-   fix is an `AtomicBool` checked at the top of each iteration; the reason it is
-   not there is that the REPL has no signal handler yet, so a flag would never
-   be set.
+1. **Cancellation — ported.** `signals.rt` installs a SIGINT handler that sets
+   an `AtomicBool`; the loop checks it at each step boundary and stops with
+   `cancelled: interrupted by SIGINT at a step boundary`. Tested by
+   `tests/e2e_loop.mjs --signals`. Two caveats: the interrupt lands *after* the
+   in-flight model call returns (the HTTP read is not interruptible), and the
+   signal handler is an FFI import like `spawn`, so it is outside the proofs.
 2. **`ask` is treated as `deny` in a headless run.** The Node CLI prompts. The
    port reports `needs approval` as an observation. In the REPL the verdict is
    shown but not prompted for.

@@ -267,6 +267,7 @@ impl<'a> Session<'a> {
     }
 
     fn run_task(&mut self, task: &str) {
+        crate::signals::clear();
         let mut system = self.context.clone();
         if !self.memory.is_empty() {
             system.push_str("\n\n## Session notes\n");

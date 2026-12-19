@@ -131,6 +131,52 @@ for (const [label, command, args] of [
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ── 3. Ctrl+C stops the port at a step boundary ─────────────────────────────
+// The handler only sets a flag; the loop checks it between steps. The model is
+// slow enough that the interrupt lands mid-call, which is the realistic case.
+if (process.argv.includes('--signals')) {
+  const slow = await startFakeModel({ delayMs: 2500, policy: () => ({ tool: 'fs_read', args: { path: 'app.js' } }) });
+  const dir = workspace('allow');
+  fs.writeFileSync(
+    path.join(dir, 'buddy.config.json'),
+    JSON.stringify(
+      {
+        gateways: { blockrun: { enabled: true, baseUrl: slow.url, models: ['fake-model'] }, kilo: { enabled: false }, llm7: { enabled: false }, pollinations: { enabled: false }, duckai: { enabled: false }, ollama: { enabled: false } },
+        providers: { blockrun: { enabled: true, baseUrl: slow.url, models: ['fake-model'] } },
+        agent: { maxSteps: 12, maxTokens: 400 },
+        permissions: { defaultMode: 'allow', allow: [], deny: [] },
+      },
+      null,
+      2,
+    ),
+  );
+  const child = spawn(RATTLE, ['-p', TASK], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => {
+    out += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    out += chunk;
+  });
+  const started = Date.now();
+  setTimeout(() => child.kill('SIGINT'), 1200);
+  const code = await new Promise((resolve) => {
+    const guard = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve('timeout');
+    }, 15000);
+    child.on('close', (status) => {
+      clearTimeout(guard);
+      resolve(status);
+    });
+  });
+  const elapsed = Date.now() - started;
+  ok('rattle: Ctrl+C ends the run instead of hanging', code !== 'timeout', `${code} after ${elapsed}ms`);
+  ok('rattle: the run says it was cancelled', /cancel/i.test(out), out.slice(-200));
+  await slow.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 await model.close();
 console.log(`\n${passed}/${passed + failed} checks passed`);
 process.exit(failed === 0 ? 0 : 1);
