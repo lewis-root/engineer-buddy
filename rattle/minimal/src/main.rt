@@ -1,0 +1,13 @@
+// The smallest program this repo builds with the real Rattle compiler. It
+// exists to separate "the toolchain works" from "the port works": if this
+// fails, nothing about buddy.rt matters yet.
+
+#![dialect(Rust)]
+
+fn main() {
+    let mut total = 0u64;
+    for word in ["rattle", "buddy", "native"] {
+        total += word.len() as u64;
+    }
+    println!("hello from rattle: {} chars", total);
+}
