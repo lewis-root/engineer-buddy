@@ -43,3 +43,25 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   `delayMs` simulates a slow model for the Ctrl+C test.
 - The REPL reads stdin line by line, and the approval prompt reads the *next*
   line: in a piped session, write the command, then `y`, then `/exit`.
+
+## The native build (stage 1 bootstrap)
+
+`docs/11-native-build.md` is the reference. The short version:
+
+- Rattle has no release binary. `bootstrap.sh` builds `antt` with Cargo, then
+  stage 1 with AnTT (hours), then stages 2-5. **Stage 1 is enough** for
+  `rattle build --unproved`, which is all an unproved program needs.
+- `bootstrap.sh` deletes `build/stage{1..5}` first. To resume instead, call
+  `reference/stage0/stage0.sh --unproved build/stage1.crates build/stage1/bootstrap`
+  with `JOBS=2` (the machine has 15 GiB and no swap; `JOBS` defaults to 3 and
+  runs out of memory), `ANTT_CACHE_DIR=build/stage1/antt-cache`, and
+  `PATH=$PWD/build/cargo/release:$PATH`.
+- Progress: `build/stage1/bootstrap.work/src/Mir*.antt` grows to 2,679. The
+  syntax and names phases come before it and are skipped on a resume.
+- The container has restarted mid-bootstrap more than once, taking `~/.cargo`
+  with it (`/tmp` too). `sh /workspace/rustup-init.sh -y --no-modify-path
+  --profile minimal --default-toolchain nightly-2026-08-15` restores the
+  toolchain; `build/cargo/release/antt` survives because it is under `/workspace`.
+- `scripts/rattle-native.sh` is the build once a compiler exists:
+  library crates to `.rti`, then the program, then `rattle imports` + `cc` +
+  `rattle link` when `spawn.rt` is in the crate.
