@@ -142,7 +142,13 @@ markdown += `Generated ${new Date().toISOString()} on ${process.platform}/${proc
 markdown += `${(await import('node:os')).cpus().length} vCPU, `;
 markdown += `${Math.round((await import('node:os')).totalmem() / 1024 / 1024)} MiB RAM.\n\n`;
 markdown += `Iterations per benchmark: ${iterations}. Node: ${nodeReport.node}. `;
-markdown += `Each timed metric is the best of ${REPEATS} runs.\n\n`;
+markdown += `Each timed metric is the best of ${REPEATS} runs. `;
+const load = (await import('node:os')).loadavg().map((v) => v.toFixed(2)).join(' ');
+markdown += `Load average at measurement: ${load}.\n\n`;
+markdown += 'Both columns ran under the same load, in the same minute, on the same\n';
+markdown += 'machine, so the ratio is meaningful even where the absolute numbers are\n';
+markdown += 'not: a busy host inflates both sides, and process-spawning benchmarks\n';
+markdown += '(`shell spawn`, `startup`) suffer most.\n\n';
 markdown += '| measurement | original (Node) ms | rattle ms | ratio (rattle/node) |\n';
 markdown += '|---|---|---|---|\n';
 for (const [label, key] of rows) {
@@ -165,7 +171,7 @@ markdown += '| glob match | `globMatch("docs/**", "docs/a/b.md")` | `policy::glo
 markdown += '| diff parse+apply | `parseUnifiedDiff` + `renderDiffDigest` on a fixed 10-line patch | `parse_hunks` + `apply_hunks` on the same patch |\n';
 markdown += '| edit tool | `LocalScope.replace` on an 80-line file, alternating find/replace | `fs_replace` through the dispatcher, same file and alternation |\n';
 markdown += '| file write+read | 300 files of 256 bytes | the same 300 files |\n';
-markdown += '| shell spawn | 3 x `git status` | 3 x `git status` through the vetted runner |\n';
+markdown += '| shell spawn | 3 x `git status` in a throwaway `git init` repo | the same |\n';
 markdown += '| startup | 7 x `node src/index.js --version`, median | 7 x `buddy --version`, median |\n';
 markdown += '| peak RSS | `VmHWM` of `bench_original.mjs 200` | `VmHWM` of `buddy bench 200` |\n\n';
 

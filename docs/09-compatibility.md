@@ -6,30 +6,53 @@ reason; **Blocked** = absent because Rattle cannot express it today.
 
 ## 1. CLI
 
+The original declares 31 subcommands plus 8 flags. This table is the full list,
+read from `engineer-buddy --help` and from `src/index.js`.
+
 | Command | Original | Rattle | Status |
 |---|---|---|---|
 | *(none)* | REPL | REPL | Ported |
 | `-p "task"` | headless one-shot | headless one-shot | Ported |
 | `ask "prompt"` | one-off brain query | one-off brain query | Ported |
-| `doctor` | probe every gateway | probe plain-http gateways, list all | Partial — https gateways are listed but not probed (no TLS) |
-| `tools` | tool list | tool list | Ported |
-| `--version` / `--help` | yes | yes | Ported |
-| `-c` / `-r <name>` (resume) | JSONL sessions | — | Not ported — needs the session store |
-| `--replay` / `--retrace` | session replay, time travel | diff apply exists, no session store | Partial |
+| `doctor` | probe every gateway | probe plain-HTTP gateways, list all | Partial — https gateways are listed, not probed (no TLS) |
+| `benchmark` | benchmark suite | `bench` (different workloads, same spirit) | Partial — different harness |
+| `models` | model catalogue | — | Not ported |
+| `providers` | provider catalogue | — | Not ported |
+| `discover` | gateway discovery | — | Not ported |
+| `capabilities` | tool/skill registry | — | Not ported |
+| `self-audit` | gap report | — | Not ported |
+| `init` | scaffold the harness | `init`, plus automatic scaffolding on every start | Ported |
+| `toolsmith` | tool scaffolding | — | Not ported |
+| `watch` | file watcher | — | Not ported |
+| `update` | self-update | — | Not ported |
 | `run-auto` | plan → focused turns → verify | plan model + readiness exist, no orchestrator | Partial |
-| `init` | scaffold harness | — | Not ported |
-| `capabilities`, `self-audit` | registry + gap report | — | Not ported |
-| `toolsmith`, `watch`, `update` | scaffolding, watcher, self-update | — | Not ported |
-| `pr-review`, `fix-issue`, `dep-audit`, `triage`, `release-notes` | GitHub skills | — | Not ported — needs the GitHub API layer |
-| `mcp-server` | expose as MCP | — | Not ported |
 | `supervise` | OpenHands supervisor | — | Not ported |
-| `bench` | — | in-process microbenchmarks | **New** |
+| `serve` | local HTTP service | — | Not ported |
+| `channel` | channel bridge | — | Not ported |
+| `goals` | goal scheduling | — | Not ported |
+| `lessons` | lesson store | — | Not ported |
+| `import` | session import | — | Not ported — needs the session store |
+| `telemetry` | telemetry sink | — | Not ported |
+| `notebook` | notebook editing | — | Not ported |
+| `voice` | speech I/O | — | Not ported |
+| `mcp-serve` | expose as MCP | — | Not ported |
+| `pr-review` | GitHub skill | — | Not ported — needs the GitHub API layer |
+| `fix-issue` | GitHub skill | — | Not ported — same |
+| `dep-audit` | dependency audit | — | Not ported |
+| `triage` | issue triage | — | Not ported |
+| `release-notes` | changelog from git | — | Not ported |
+| `tools` | *(no equivalent: the catalog is printed by `capabilities`)* | tool catalog | **New** |
+| `policy "cmd"` | *(no equivalent: `self-audit` reports the boundary)* | prints `allow` or `deny: reason` | **New** — the boundary as a query, so it can be tested |
+| `-c`, `-r <name>`, `--replay`, `--retrace` | JSONL sessions, replay, time travel | — | Not ported — needs the session store |
+| `--worktree` | git worktree session | — | Not ported |
+| `--yolo`, `--safe`, `--add-dir`, `--max-turns`, `--verify-cmd`, `--repair-turns`, `--verbose`, `-o json\|stream-json` | flags | — | Not ported |
 
-Flags: `--version`, `--help` ported. `BUDDY_CONFIG`, `BUDDY_MODEL`,
-`BUDDY_MAX_STEPS` are read from the environment (the original used flags). The
-rest (`--yolo`, `--safe`, `--add-dir`, `--worktree`, `-o json|stream-json`,
-`--max-turns`, `--verify-cmd`, `--repair-turns`, `--verbose`) are not ported;
-`max_steps` and `max_tokens` are config keys instead.
+Configuration replaces the flags that matter for a headless run: `BUDDY_CONFIG`,
+`BUDDY_MODEL` and `BUDDY_MAX_STEPS` are read from the environment.
+
+`tests/cli-surface.mjs` checks this table mechanically: it reads the command
+list from the original's own `--help`, runs every command this port claims to
+implement, and fails if one of them is missing or exits non-zero.
 
 ## 2. REPL
 
@@ -103,15 +126,39 @@ rest (`--yolo`, `--safe`, `--add-dir`, `--worktree`, `-o json|stream-json`,
 | `perf` | Not ported | |
 | `http`, `web_fetch` | Partial | `http.rt` is the client; no tool wrapper, https refused |
 | `web_search`, `browser`, `computer` | Not ported | need an API key, a browser driver, a display |
-| `task`, `skill`, `planmode`, `exit_plan` | Not ported | subagents / skills |
+| `skill` | Ported | loads `.buddy/harness/skills/<name>/SKILL.md` on demand; the catalog (names + descriptions) rides in the system prompt |
+| `task`, `planmode`, `exit_plan` | Not ported | subagents / plan mode |
 | `time_travel`, `time_travel_apply` | Partial | `diff::apply_hunks` is the primitive |
 | `mcp`, `cloud`, `containers`, `db`, `notebook`, `vision`, `voice` | Not ported | external services |
 | 30 toolchain tools | Not ported | external binaries |
 
-Ported: 12 of ~78 declared names, and they are the core twelve the original
-lists in `CORE_TOOLS` (`fs_read`, `fs_write`, `fs_edit`, `fs_replace`,
-`fs_append`, `fs_list`, `fs_search`, `glob`, `bash`, `test`, `todo`, `say`,
-plus `multi_edit`). The rest are integrations, and each row says why it is absent.
+Ported: 13 of ~78 declared names — the core twelve the original lists in
+`CORE_TOOLS` (`fs_read`, `fs_write`, `fs_edit`, `fs_replace`, `fs_append`,
+`fs_list`, `fs_search`, `glob`, `bash`, `test`, `todo`, `say`, plus
+`multi_edit`) and `skill`. The rest are integrations, and each row says why it
+is absent.
+
+## 5a. Harness, skills and memory
+
+The original carries a user-editable harness into every turn: five markdown
+components under `.buddy/harness/` (systemprompt, guardrails, MEMORY,
+tool_guidance, skills) plus a skills catalog. The port reads the same directory,
+with the same defaults, the same size caps and the same section order:
+
+| Piece | Original | Rattle | Status |
+|---|---|---|---|
+| Scaffolding | `init`, and on first session | `init`, and on every start | Ported |
+| Defaults | `harness/defaults.js` | `harness.rt` constants | Ported — same text |
+| Size caps | 16k/8k/16k/12k/8k chars | same numbers | Ported |
+| `@path` memory imports | 4k per file, 8k total, depth 3, cycles refused with a visible marker | same | Ported |
+| Section order | who you are → memory → tool guidance → skills → guardrails | same | Ported |
+| Skills catalog | names + descriptions in the prompt | same | Ported |
+| Skill invocation | `skill` tool, `/name` in the REPL | `skill` tool | Partial — no REPL slash form |
+| Output styles, `/learn`, lesson recency | present | — | Not ported |
+
+`tests/cli-surface.mjs` checks the prompt assembly indirectly (the port's
+one-shot run carries the harness sections); `harness.rt`'s seven unit tests
+check the rest.
 
 ## 6. Policy and safety
 
@@ -124,7 +171,7 @@ plus `multi_edit`). The rest are integrations, and each row says why it is absen
 | User + project settings merge | yes | project file + defaults | Partial |
 | `domain:` rules | yes | yes | Ported |
 | Shell hard rejects | yes | yes, and tested | Ported |
-| Shell allowlist | yes | yes, and tested | Ported |
+| Shell allowlist | blocklist: one simple command, destructive shapes refused | allowlist on top of the same blocklist | Ported, stricter — 33/38 verdicts agree on a shared corpus; the port additionally refuses `kill`, `pkill`, `bash -c` and any program it does not name |
 | Timeout, output cap, scrubbed env | yes | yes | Ported |
 | Sandbox (bubblewrap), workers | yes | — | Not ported |
 | Checkpoints / rewind | yes | — | Not ported |

@@ -168,11 +168,15 @@ pub struct Session<'a> {
     pub last_result: Option<RunResult>,
     pub should_quit: bool,
     pub agent_config: AgentConfig,
+    /// The harness text every task in this session carries.
+    pub context: String,
 }
 
 impl<'a> Session<'a> {
     pub fn new(config: Config, router: Router, dispatcher: Dispatcher<'a>, agent_config: AgentConfig) -> Session<'a> {
+        let harness = crate::harness::load(&dispatcher.root);
         Session {
+            context: crate::harness::assemble("", &harness),
             config,
             router,
             dispatcher,
@@ -258,7 +262,11 @@ impl<'a> Session<'a> {
     }
 
     fn run_task(&mut self, task: &str) {
-        let system = self.memory.join("\n");
+        let mut system = self.context.clone();
+        if !self.memory.is_empty() {
+            system.push_str("\n\n## Session notes\n");
+            system.push_str(&self.memory.join("\n"));
+        }
         let result = agent::run(&mut self.router, &self.dispatcher, &system, task, &self.agent_config);
         self.last_result = Some(result);
     }

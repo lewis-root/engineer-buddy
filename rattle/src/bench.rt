@@ -157,11 +157,23 @@ pub fn run(iterations: usize) -> Json {
     let fs_ms = millis(started);
     let _ = std::fs::remove_dir_all(temp);
 
+    // A throwaway repository, so both implementations run `git status` on the
+    // same amount of work instead of on whatever the current directory happens
+    // to contain.
+    let shell_root = format!("{}/buddy-bench-shell", std::env::temp_dir().as_path().display());
+    let _ = std::fs::create_dir_all(shell_root.clone());
+    let _ = crate::spawn::spawn_capture(&format!("git init -q {}", shell_root), 30_000, 8_000);
+    let previous = std::env::current_dir().ok();
+    let _ = std::env::set_current_dir(&shell_root);
     let started = Instant::now();
     for _ in 0..3 {
         let _ = crate::spawn::spawn_capture("git status", 30_000, 8_000);
     }
     let shell_ms = millis(started);
+    if let Some(dir) = previous {
+        let _ = std::env::set_current_dir(dir);
+    }
+    let _ = std::fs::remove_dir_all(shell_root);
 
     let started = Instant::now();
     let mut tokens_total = 0usize;

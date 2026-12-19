@@ -1,20 +1,25 @@
 # Benchmark report
 
-Generated 2026-12-19T05:56:46.955Z on linux/x64, 4 vCPU, 15990 MiB RAM.
+Generated 2026-12-19T06:03:32.001Z on linux/x64, 4 vCPU, 15990 MiB RAM.
 
-Iterations per benchmark: 300. Node: v24.22.3. Each timed metric is the best of 3 runs.
+Iterations per benchmark: 2000. Node: v24.22.3. Each timed metric is the best of 3 runs. Load average at measurement: 1.88 2.02 2.32.
+
+Both columns ran under the same load, in the same minute, on the same
+machine, so the ratio is meaningful even where the absolute numbers are
+not: a busy host inflates both sides, and process-spawning benchmarks
+(`shell spawn`, `startup`) suffer most.
 
 | measurement | original (Node) ms | rattle ms | ratio (rattle/node) |
 |---|---|---|---|
-| protocol parse | 10.126 | 1.349 | 0.13 |
-| policy decide | 3.954 | 0.255 | 0.06 |
-| glob match | 0.255 | 0.092 | 0.36 |
-| diff parse+apply | 2.26 | 0.126 | 0.06 |
-| edit tool (read+write) | 494.148 | 105.265 | 0.21 |
-| file write+read | 16.611 | 18.559 | 1.12 |
-| shell spawn | 8.075 | 7.552 | 0.94 |
-| startup (median) | 158.908 | 1.159 | 0.01 |
-| peak RSS (bench run) | 75464 kB | 2580 | — |
+| protocol parse | 51.054 | 8.699 | 0.17 |
+| policy decide | 13.926 | 1.621 | 0.12 |
+| glob match | 1.799 | 0.582 | 0.32 |
+| diff parse+apply | 6.577 | 0.802 | 0.12 |
+| edit tool (read+write) | 3353.724 | 688.488 | 0.21 |
+| file write+read | 17.453 | 15.592 | 0.89 |
+| shell spawn | 7.059 | 7.226 | 1.02 |
+| startup (median) | 158.895 | 1.004 | 0.01 |
+| peak RSS (bench run) | 76368 kB | 2616 | — |
 
 Ratio below 1 means the Rattle implementation is faster.
 
@@ -30,7 +35,7 @@ Both sides run the same workloads, in-process, with no shell in between:
 | diff parse+apply | `parseUnifiedDiff` + `renderDiffDigest` on a fixed 10-line patch | `parse_hunks` + `apply_hunks` on the same patch |
 | edit tool | `LocalScope.replace` on an 80-line file, alternating find/replace | `fs_replace` through the dispatcher, same file and alternation |
 | file write+read | 300 files of 256 bytes | the same 300 files |
-| shell spawn | 3 x `git status` | 3 x `git status` through the vetted runner |
+| shell spawn | 3 x `git status` in a throwaway `git init` repo | the same |
 | startup | 7 x `node src/index.js --version`, median | 7 x `buddy --version`, median |
 | peak RSS | `VmHWM` of `bench_original.mjs 200` | `VmHWM` of `buddy bench 200` |
 
@@ -40,7 +45,9 @@ same thing in both columns.
 
 ## Provenance of the rattle column
 
-Binary measured: `/tmp/buddy-rustc-check/target/release/buddy-mirror`.
+Binary measured: `/tmp/buddy-rustc-check/target/release/buddy-mirror`
+(microbenchmarks) and the same binary for the live tasks, copied to
+`build/buddy-rustc`.
 
 **This report did not use the Rattle compiler.** The binary is the
 host-Rust mirror of the same sources (`scripts/rustc-check.sh`, `cargo
@@ -60,6 +67,61 @@ column with the real thing.
   freshness hashing the original does on every edit, not string work.
 - These are microbenchmarks of the tool layer. They do not measure a
   coding task end to end, which is dominated by model latency.
+## End-to-end coding tasks (live model)
+
+The microbenchmarks above isolate the tool layer. This section measures what a
+user actually waits for: four real coding tasks, run through both
+implementations, against the same model, in a fresh workspace each time, with
+an objective check of the result afterwards.
+
+Run: 2026-12-19T06:44Z, `node bench/live_tasks.mjs`. Model
+`nvidia/nemotron-3-ultra-550b` via the keyless BlockRun relay, `maxSteps 12`,
+`maxTokens 2048`, `permissions.defaultMode: allow` (the original ran with
+`--yolo`, its equivalent gate). Load average at the end: 0.01 0.29 0.93.
+
+| task | original | rattle | original s | rattle s | original tok | rattle tok |
+|---|---|---|---|---|---|---|
+| fix-bug | pass | pass | 50.9 | 23.5 | 36,059 | 5,832 |
+| add-function | pass | pass | 29.1 | 45.9 | 16,273 | 7,886 |
+| write-test | pass | pass | 32.6 | 29.3 | 22,007 | 7,563 |
+| rename-symbol | pass | pass | 71.5 | 59.1 | 50,128 | 15,128 |
+| **total** | **4/4** | **4/4** | **184.1** | **157.8** | **124,467** | **36,409** |
+
+Model calls: original 28, rattle 21.
+
+What each task asked for, and how "pass" was decided:
+
+| task | prompt | check |
+|---|---|---|
+| fix-bug | fix `add(a,b)` in `app.js` so it adds | the file contains `return a + b;` and no longer contains `return a - b;` |
+| add-function | add `subtract(a,b)` to `math.js` without breaking `add` | both exports exist |
+| write-test | write `calc.test.js` with `node:test` and make it pass | the file exists and tests both functions |
+| rename-symbol | rename `calc` to `computeTotal` everywhere | the new name is exported and the old one is gone from source and test |
+
+Reading the numbers honestly:
+
+- **Both implementations completed every task.** Functional equivalence held on
+  this corpus; no task needed a retry on either side.
+- **The port used 3.4x fewer tokens** (36k vs 124k). That is the harness
+  difference: the original injects the full harness, a repo map, an environment
+  block and a much longer protocol preamble on every turn, and it took more
+  turns (28 vs 21). The port now injects the same harness files, so the
+  remaining gap is protocol preamble size, observation clipping and turn count.
+- **Wall time is dominated by model latency, not by either implementation.** The
+  port was faster in three of four tasks and slower in one (`add-function`,
+  45.9s vs 29.1s), which is the model thinking longer, not the binary: the port
+  made the same 4 calls in that run and still finished. A single run per task is
+  not enough to claim a speed win; repeating `fix-bug` three times gave
+  original 40.6s / 50.9s / 25.0s and rattle 20.1s / 46.3s / 22.3s — same
+  direction, wide spread.
+- **What this does not show:** nothing about Rattle's code generation (both
+  columns are the host-rustc mirror for the port), and nothing about hard
+  multi-file refactors, where the original's repo map and skills may earn their
+  token cost.
+
+Reproduce: `node bench/live_tasks.mjs` (needs network, `tests/model_proxy.mjs`,
+and `BUDDY_RATTLE_BIN`). Results land in `bench/live-results.json`.
+
 ## Raw reports
 
 ```json
@@ -67,50 +129,50 @@ column with the real thing.
   "node": {
     "implementation": "node",
     "node": "v24.22.3",
-    "iterations": 300,
-    "protocol_ms": 10.126,
-    "protocol_ok": 1800,
+    "iterations": 2000,
+    "protocol_ms": 51.054,
+    "protocol_ok": 12000,
     "protocol_failed": 0,
-    "policy_ms": 3.954,
-    "policy_allowed": 300,
-    "diff_ms": 2.26,
-    "edit_ms": 494.148,
-    "glob_ms": 0.255,
-    "glob_hits": 300,
-    "fs_ms": 16.611,
+    "policy_ms": 13.926,
+    "policy_allowed": 2000,
+    "diff_ms": 6.577,
+    "edit_ms": 3353.724,
+    "glob_ms": 1.799,
+    "glob_hits": 2000,
+    "fs_ms": 17.453,
     "fs_files": 300,
     "fs_bytes": 76800,
-    "shell_ms": 8.075,
+    "shell_ms": 7.059,
     "shell_runs": 3,
-    "startup_ms_median": 158.908,
-    "startup_ms_min": 154.554,
-    "startup_ms_max": 189.499,
-    "peak_rss_kb": 75464
+    "startup_ms_median": 158.895,
+    "startup_ms_min": 153.364,
+    "startup_ms_max": 173.166,
+    "peak_rss_kb": 76368
   },
   "rattle": {
     "implementation": "rattle",
-    "iterations": 300,
-    "protocol_ms": 1.349,
-    "protocol_ok": 1800,
+    "iterations": 2000,
+    "protocol_ms": 8.699,
+    "protocol_ok": 12000,
     "protocol_failed": 0,
-    "policy_ms": 0.255,
-    "policy_allowed": 300,
-    "diff_ms": 0.126,
-    "glob_ms": 0.092,
-    "glob_hits": 300,
-    "edit_ms": 105.265,
-    "fs_ms": 18.559,
+    "policy_ms": 1.621,
+    "policy_allowed": 2000,
+    "diff_ms": 0.802,
+    "glob_ms": 0.582,
+    "glob_hits": 2000,
+    "edit_ms": 688.488,
+    "fs_ms": 15.592,
     "fs_files": 300,
     "fs_bytes": 76800,
-    "shell_ms": 7.552,
+    "shell_ms": 7.226,
     "shell_runs": 3,
-    "plan_ms": 0.114,
+    "plan_ms": 0.431,
     "tokens_ms": 0,
-    "tokens_total": 27900,
-    "startup_ms_median": 1.159,
-    "startup_ms_min": 1.014,
-    "startup_ms_max": 2.135,
-    "peak_rss_kb": 2580
+    "tokens_total": 186000,
+    "startup_ms_median": 1.004,
+    "startup_ms_min": 0.972,
+    "startup_ms_max": 1.272,
+    "peak_rss_kb": 2616
   }
 }
 ```

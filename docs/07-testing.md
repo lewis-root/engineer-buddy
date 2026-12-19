@@ -19,7 +19,8 @@ rattle/src/http.rt     8 tests   URL, response, garbage, chunked, truncation, SS
 rattle/src/brain.rt    4 tests   failover, breaker, rate-limit parking, all-failing
 rattle/src/tools.rt   10 tests   path escapes, write/read, replace-all, multi-edit atomicity,
                                  runner detection, occurrence counting, denial, unknown tool
-rattle/src/shell.rt    5 tests   allowed shapes, rejects, unknown programs, length, normalisation
+rattle/src/shell.rt    6 tests   allowed shapes, rejects, writer flags, unknown programs, length,
+                                 normalisation
 rattle/src/spawn.rt    3 tests   exit decoding, refusal before the boundary, a vetted command
 rattle/src/agent.rt    7 tests   finish, say, repair, tool run, per-tool cap, budget wrap-up,
                                  gateway failure
@@ -27,14 +28,14 @@ rattle/src/repl.rt     4 tests   slash parsing, help, result rendering, missing 
 rattle/src/text.rt     2 tests   ASCII folding, tool-name normalisation
 rattle/src/bench.rt    1 test    the benchmark itself runs
                        ────────
-                        87 tests
+                        88 tests
 ```
 
-The same 87 functions run today under the host Rust compiler, which is how they
+The same 88 functions run today under the host Rust compiler, which is how they
 are exercised while the Rattle bootstrap is unfinished:
 
 ```bash
-scripts/rustc-check.sh --test     # 87 passed; 0 failed
+scripts/rustc-check.sh --test     # 88 passed; 0 failed
 ```
 
 ## 2. Running them
@@ -56,7 +57,55 @@ The host-compiler path needs no toolchain at all:
 scripts/rustc-check.sh --test
 ```
 
-## 3. What the tests actually check
+## 3. Cross-implementation tests
+
+Two suites compare the port against the original rather than against itself.
+
+**`tests/cli-surface.mjs`** (Node, no model, no network):
+
+```bash
+node tests/cli-surface.mjs build/buddy-rustc   # or build/buddy after ./build.sh
+node tests/e2e_loop.mjs build/buddy-rustc
+```
+
+It reads the original's command list from its own `--help`, runs every command
+this port claims (`--version`, `--help`, `tools`, `doctor`, `policy`, `bench`),
+checks that every name in the original's `CORE_TOOLS` exists in the port's
+catalog, and then asks both safety boundaries the same 38 questions — from the
+original's `blockedBashReason` and from `buddy policy`. Current result: **16/16
+checks pass**, 33/38 verdicts agree, and the port is stricter on the other 5
+(`kill`, `pkill`, `bash -c`, `sh -c`, an unknown binary) which is the intended
+direction.
+
+**`bench/compare.mjs`** (Node, needs both implementations): the workloads in
+`08-benchmarks.md`. Same corpus, same rules, same machine, one table.
+
+**`bench/live_tasks.mjs`** (Node, needs network): four coding tasks run through
+both implementations against one live model, each in a fresh workspace, each
+checked by an objective assertion on the resulting files. This is the only
+suite that exercises the whole loop — model call, protocol parse, tool
+dispatch, file write, verification — end to end. Results: `08-benchmarks.md`,
+`bench/live-results.json`.
+
+**`tests/e2e_loop.mjs`** (Node, no network): the whole loop on both
+implementations against a scripted model — read, edit, finish — plus the same
+task with writes not approved, where neither implementation may touch the file.
+Current result: **12/12 checks pass**; on the first turn the port's prompt is
+5,379 bytes against the original's 15,514 for the same task, which is the
+context gap in one number.
+
+The live and scripted suites lean on two helpers in `tests/`:
+
+- `fake_model.mjs` — a local model server that answers in both dialects
+  (OpenAI chat-completions and Ollama-native) from a policy function, so the
+  loop can be driven deterministically with no model and no network. Used for
+  protocol work, not for scoring.
+- `model_proxy.mjs` — an HTTP→HTTPS bridge. The port has no TLS, so the live
+  run puts both implementations behind this proxy: same upstream model, same
+  network path, and one place to log prompt tokens, completion tokens and
+  latency per call. It is transport only; it rewrites nothing.
+
+## 4. What the tests actually check
 
 The tests are written against behaviour, not implementation:
 
@@ -80,7 +129,7 @@ The tests use real code paths. The only test double is a `Scripted` gateway in
 `agent.rt`, which is the seam the router already has (a `Gateway` trait); no
 filesystem, policy or protocol call is mocked.
 
-## 4. Equivalence testing against the original
+## 5. Equivalence testing against the original
 
 `bench/bench_original.mjs` and `buddy bench` share one corpus of six model
 replies and one rule set, so the two implementations can be compared on the same
@@ -95,6 +144,11 @@ inputs:
 | trailing comma | the repair pass |
 | prose only | the typed failure path |
 
-Beyond the microbenchmarks, the functional comparison is a checklist of CLI
-behaviour (`09-compatibility.md`), run by hand against both binaries because the
-Rattle build could not be produced in this environment (see `04-build.md`).
+`tests/cli-surface.mjs` is the functional half: command surface, tool-name
+parity with `CORE_TOOLS`, and 38 shell-policy verdicts compared against the
+original's own guard. It needs both trees and nothing else — no model, no
+network, no toolchain.
+
+The rest of the functional comparison is the checklist in
+`09-compatibility.md`, walked by hand against both binaries. That is a weaker
+instrument than a test, and it is labelled as one.

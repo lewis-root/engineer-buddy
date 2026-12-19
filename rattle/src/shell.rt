@@ -26,39 +26,87 @@ const HARD_REJECTS: &[&str] = &["|", "&&", ";", "`", "$(", "mkfs", "shutdown", "
 /// Programs that are never run, whatever an allowlist rule says.
 const NEVER: &[&str] = &["rm", "sudo", "su", "sh", "bash", "zsh", "dash", "dd", "kill", "pkill", "reboot"];
 
+/// Read-only programs. Arguments are free-form because these cannot change the
+/// workspace; the few flags that turn one into a writer are refused by
+/// `read_only_args_ok`.
+const READ_ONLY: &[&str] = &[
+    "ls", "cat", "head", "tail", "wc", "pwd", "echo", "printf", "which", "type",
+    "file", "stat", "du", "df", "tree", "grep", "rg", "find", "diff", "sort",
+    "uniq", "cut", "tr", "basename", "dirname", "realpath", "jq", "date", "sed",
+];
+
+/// Build and test subcommands that belong to a normal coding loop.
+const BUILD_SUBCOMMANDS: &[(&str, &[&str])] = &[
+    ("cargo", &["test", "build", "check", "clippy", "fmt", "bench", "run", "doc", "metadata", "tree", "nextest"]),
+    ("go", &["test", "build", "vet", "run", "fmt", "mod"]),
+    ("make", &["test", "build", "check", "lint", "all"]),
+    ("mvn", &["test", "verify", "package"]),
+    ("gradle", &["test", "build", "check"]),
+    ("dotnet", &["test", "build", "run"]),
+    ("jest", &[]),
+    ("vitest", &[]),
+    ("mocha", &[]),
+    ("tsc", &[]),
+    ("eslint", &[]),
+    ("prettier", &[]),
+    ("ruff", &[]),
+    ("mypy", &[]),
+];
+
 /// Normalise whitespace so `npm   test` matches `npm test`.
 pub fn normalize(command: &str) -> String {
     command.split_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
-pub fn is_allowed_command(command: &str) -> bool {
+/// Why a command is refused, or `None` when it may run. The verdict and the
+/// reason come from one place so a caller cannot report one without the other.
+pub fn refusal_reason(command: &str) -> Option<&'static str> {
     let normalized = normalize(command);
-    if normalized.is_empty() || normalized.len() > 300 {
-        return false;
+    if normalized.is_empty() {
+        return Some("empty command");
+    }
+    if normalized.len() > 300 {
+        return Some("command is too long");
     }
     for reject in HARD_REJECTS {
         if normalized.contains(reject) {
-            return false;
+            return Some("destructive verb or chaining operator");
         }
     }
     if normalized.contains("> /") {
-        return false;
+        return Some("redirect into an absolute path");
     }
-    allowlisted(&normalized)
+    if !allowlisted(&normalized) {
+        return Some("not in the allowlist");
+    }
+    None
+}
+
+pub fn is_allowed_command(command: &str) -> bool {
+    refusal_reason(command).is_none()
 }
 
 fn allowlisted(command: &str) -> bool {
     let tokens: Vec<&str> = command.split(' ').collect();
-    if tokens.is_empty() {
+    let program = match tokens.first() {
+        Some(name) => *name,
+        None => return false,
+    };
+    if NEVER.contains(&program) {
         return false;
     }
-    if NEVER.contains(&tokens[0]) {
-        return false;
+    if READ_ONLY.contains(&program) {
+        return read_only_args_ok(program, &tokens);
     }
-    match tokens[0] {
+    if let Some((_, subcommands)) = BUILD_SUBCOMMANDS.iter().find(|(name, _)| *name == program) {
+        return match tokens.get(1) {
+            Some(sub) => subcommands.is_empty() || subcommands.contains(sub),
+            None => false,
+        };
+    }
+    match program {
         "npm" => match tokens.get(1) {
-            Some(&"test") => tokens.len() == 2,
-            Some(&"ls") | Some(&"ci") => tokens.len() == 2,
+            Some(&"test") | Some(&"ls") | Some(&"ci") => true,
             Some(&"audit") => tokens.len() == 2 || (tokens.len() == 3 && tokens[2] == "--json"),
             Some(&"run") => tokens.len() >= 3 && is_script_name(tokens[2]),
             Some(&"install") => tokens.len() == 3 && tokens[2] == "--ignore-scripts",
@@ -76,10 +124,46 @@ fn allowlisted(command: &str) -> bool {
         "python" | "python3" => {
             tokens.len() >= 3 && tokens[1] == "-m" && (tokens[2] == "pytest" || tokens[2] == "unittest")
         }
-        "git" => matches!(tokens.get(1), Some(&"status") | Some(&"diff") | Some(&"log") | Some(&"branch")),
-        "make" => tokens.len() == 2 && tokens[1] == "test",
-        "go" => tokens.len() >= 2 && tokens[1] == "test",
+        "git" => matches!(
+            tokens.get(1),
+            Some(&"status")
+                | Some(&"diff")
+                | Some(&"log")
+                | Some(&"branch")
+                | Some(&"show")
+                | Some(&"remote")
+                | Some(&"tag")
+                | Some(&"rev-parse")
+                | Some(&"ls-files")
+                | Some(&"blame")
+                | Some(&"describe")
+                | Some(&"shortlog")
+        ),
         _ => false,
+    }
+}
+
+/// A read-only program stays read-only unless one of these flags turns it into
+/// a writer or an executor.
+fn read_only_args_ok(program: &str, tokens: &[&str]) -> bool {
+    let args = &tokens[1..];
+    let has = |needle: &str| args.iter().any(|token| *token == needle);
+    let any_prefix = |prefix: &str| args.iter().any(|token| token.starts_with(prefix));
+    match program {
+        "find" => !(has("-delete")
+            || has("-exec")
+            || has("-execdir")
+            || has("-ok")
+            || has("-okdir")
+            || any_prefix("-fprint")),
+        "sed" => !any_prefix("-i") && !has("--in-place"),
+        "sort" => !has("-o") && !any_prefix("--output"),
+        "tree" => !has("-o") && !any_prefix("--output"),
+        "date" => !has("-s") && !any_prefix("--set"),
+        "rg" => !has("--pre") && !any_prefix("--pre="),
+        "jq" => !has("-i") && !has("--in-place"),
+        "uniq" => !has("-o"),
+        _ => true,
     }
 }
 
@@ -135,8 +219,42 @@ mod tests {
             "pytest -q",
             "pytest -q test/app_test.py::test_x",
             "node --test --test-concurrency=4 test/app.test.js",
+            "ls -la",
+            "cat src/index.js",
+            "grep -rn TODO src",
+            "rg foo",
+            "find . -name *.js",
+            "sed -n 1,20p src/index.js",
+            "cargo test",
+            "cargo build --release",
+            "go build ./...",
+            "go vet ./...",
+            "tsc --noEmit",
+            "eslint src",
+            "prettier --check .",
+            "echo hello",
+            "git show HEAD",
+            "npm test -- --watch",
         ] {
             assert!(is_allowed_command(command), "should allow: {}", command);
+        }
+    }
+
+    #[test]
+    fn rejects_the_flags_that_turn_read_only_into_writing() {
+        for command in [
+            "find . -name *.tmp -delete",
+            "find . -exec rm {} ;",
+            "sed -i s/a/b/ file.txt",
+            "sort -o out.txt in.txt",
+            "tree -o out.txt",
+            "date -s 2020-01-01",
+            "rg --pre ./script.sh pattern",
+            "cargo install ripgrep",
+            "make install",
+            "unknown-binary --flag",
+        ] {
+            assert!(!is_allowed_command(command), "should refuse: {}", command);
         }
     }
 
@@ -151,8 +269,9 @@ mod tests {
             "chmod 777 /",
             "wget http://x",
             "npm run test -- --eval 1",
-            "go build ./...",
-            "pytest --capture=no",
+            "rm -rf node_modules",
+            "sudo apt install curl",
+            "cat x > /etc/passwd",
         ] {
             assert!(!is_allowed_command(command), "should reject: {}", command);
         }

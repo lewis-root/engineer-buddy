@@ -14,6 +14,7 @@ mod bench;
 mod brain;
 mod config;
 mod diff;
+mod harness;
 mod http;
 mod json;
 mod plan;
@@ -43,6 +44,8 @@ fn usage() -> String {
     out.push_str("  buddy ask \"prompt\"       one-off question, no tools\n");
     out.push_str("  buddy tools              list the tool catalog\n");
     out.push_str("  buddy doctor             gateway configuration and a local probe\n");
+    out.push_str("  buddy policy \"cmd\"       ask the shell policy for a verdict: allow or deny\n");
+    out.push_str("  buddy init               scaffold .buddy/harness/ (runs automatically)\n");
     out.push_str("  buddy bench [n]          in-process microbenchmarks as JSON\n");
     out.push_str("  buddy --version          print the version\n");
     out.push_str("  buddy --help             this text\n\n");
@@ -69,6 +72,11 @@ fn main() {
         .display()
         .to_string();
 
+    let created = crate::harness::ensure(&root);
+    if !created.is_empty() {
+        eprintln!("[buddy] harness: created {}", created.join(", "));
+    }
+
     match args.first().map(|s| s.as_str()) {
         None => interactive(&config, &root),
         Some("--version") | Some("-v") => {
@@ -83,6 +91,31 @@ fn main() {
             }
         }
         Some("doctor") => doctor(&config),
+        // `init` exists so a script can scaffold without starting a session;
+        // the same call already runs at startup for every other command.
+        Some("init") => {
+            let created = crate::harness::ensure(&root);
+            if created.is_empty() {
+                println!("harness already present in {}/{}/", root, crate::harness::HARNESS_DIR);
+            } else {
+                for name in created {
+                    println!("created {}/{}/{}", root, crate::harness::HARNESS_DIR, name);
+                }
+            }
+        }
+        // The safety boundary as a query, so a shell script or a test can ask
+        // the same question the loop asks before it forks.
+        Some("policy") => {
+            let command = args[1..].join(" ");
+            if command.trim().is_empty() {
+                eprintln!("usage: buddy policy \"command\"");
+                std::process::exit(2);
+            }
+            match crate::shell::refusal_reason(&command) {
+                None => println!("allow"),
+                Some(reason) => println!("deny: {}", reason),
+            }
+        }
         Some("bench") => {
             let iterations = args
                 .get(1)
@@ -148,7 +181,9 @@ fn interactive(config: &Config, root: &str) {
 fn one_shot(config: &Config, root: &str, task: &str) {
     let mut router = Router::from_config(config);
     let dispatcher = dispatcher(root, config);
-    let result = agent::run(&mut router, &dispatcher, "", task, &agent_config(config));
+    let harness = crate::harness::load(root);
+    let context = crate::harness::assemble("", &harness);
+    let result = agent::run(&mut router, &dispatcher, &context, task, &agent_config(config));
     print!("{}", repl::render_result(&result));
     std::process::exit(if result.finished { 0 } else { 1 });
 }

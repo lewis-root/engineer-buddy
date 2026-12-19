@@ -45,6 +45,8 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec { name: "bash", description: "Run one allowlisted shell command.", args: "{command}", category: Category::Shell, max_calls: Some(12) },
         ToolSpec { name: "test", description: "Run the project tests with per-framework detection (go, pytest, node --test, npm).", args: "{target?}", category: Category::Shell, max_calls: Some(4) },
         ToolSpec { name: "todo", description: "Read or replace the plan.", args: "{action, items?}", category: Category::Plan, max_calls: None },
+        ToolSpec { name: "say", description: "Answer the user and end the turn.", args: "{message}", category: Category::Plan, max_calls: None },
+        ToolSpec { name: "skill", description: "Load an on-demand playbook from .buddy/harness/skills/<name>/SKILL.md.", args: "{name}", category: Category::Read, max_calls: Some(4) },
     ]
 }
 
@@ -191,7 +193,23 @@ impl<'a> Dispatcher<'a> {
             "fs_search" => self.search(&args.str_or("pattern", ""), &args.str_or("path", ".")),
             "glob" => self.glob(&args.str_or("pattern", "*")),
             "todo" => Observation::ok("plan handled by the agent loop".to_string()),
+            "skill" => self.skill(&args.str_or("name", "")),
             _ => Observation::error(format!("tool {} is not wired", tool)),
+        }
+    }
+
+    fn skill(&self, name: &str) -> Observation {
+        let harness = crate::harness::load(&self.root);
+        match harness.skills.iter().find(|skill| skill.name == name) {
+            Some(skill) => Observation::ok(clip(&skill.body, self.max_output_chars)),
+            None => {
+                let names: Vec<&str> = harness.skills.iter().map(|skill| skill.name.as_str()).collect();
+                Observation::error(format!(
+                    "unknown skill \"{}\". Available: {}",
+                    name,
+                    if names.is_empty() { "(none installed)".to_string() } else { names.join(", ") }
+                ))
+            }
         }
     }
 
@@ -805,5 +823,20 @@ mod tests {
         let out = dispatcher.dispatch("teleport", &Json::Obj(vec![]));
         assert!(!out.ok);
         assert!(out.text.contains("unknown tool"));
+    }
+
+    #[test]
+    fn skill_tool_loads_a_playbook_and_names_the_missing_one() {
+        let root = format!("{}/buddy-skill-{}", std::env::temp_dir().display(), std::process::id());
+        let _ = std::fs::remove_dir_all(&root);
+        crate::harness::ensure(&root);
+        let dispatcher = allow_all(root.clone());
+        let found = dispatcher.dispatch("skill", &Json::Obj(vec![("name".to_string(), Json::Str("commit-message".to_string()))]));
+        assert!(found.ok, "{}", found.text);
+        assert!(found.text.contains("conventional-commit"), "{}", found.text);
+        let missing = dispatcher.dispatch("skill", &Json::Obj(vec![("name".to_string(), Json::Str("nope".to_string()))]));
+        assert!(!missing.ok);
+        assert!(missing.text.contains("commit-message"), "{}", missing.text);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -12,7 +12,7 @@ Rattle's sense, and this crate does not have it yet.
 | The sources are syntactically valid Rust-subset Rattle | **Checked** | `scripts/rustc-check.sh` (host `rustc`, `cargo check --tests`, 0 errors) |
 | The sources are accepted by the *Rattle* compiler | **Not established** | the toolchain bootstrap did not finish in this environment; see §5 |
 | Memory safety, no use-after-free, no data races | **Not established** | would follow from the Rattle build; the build has not run |
-| 87 behavioural tests pass | **Tested** | `scripts/rustc-check.sh --test` → `87 passed; 0 failed` |
+| 96 behavioural tests pass | **Tested** | `scripts/rustc-check.sh --test` → `96 passed; 0 failed` |
 | Functional contracts hold | **Not established** | no function carries a contract yet; `specs/Lib.antt` is an empty vocabulary |
 | The shell policy rejects the commands it claims to | **Tested**, not proven | `shell::tests`, 19 allowed shapes, 10 rejected shapes |
 
@@ -60,7 +60,7 @@ never seen is worse than writing none: it looks like verification and is not.
 
 ## 4. What the tests do establish
 
-87 tests, all behavioural, no mocks of the code under test:
+96 tests, all behavioural, no mocks of the code under test:
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -73,14 +73,15 @@ never seen is worse than writing none: it looks like verification and is not.
 | `diff` | 6 | hunk parsing, application, refusal on mismatch |
 | `agent` | 7 | finish, unknown tool, protocol repair, budget wrap-up, gateway failure |
 | `tokens` | 5 | usage parsing for OpenAI and Ollama shapes, ledger |
-| `shell` | 5 | 19 allowed shapes, 10 rejected shapes, normalisation |
+| `shell` | 6 | 34 allowed shapes, 13 rejected shapes, the flags that turn a read-only program into a writer, normalisation |
+| `harness` | 7 | defaults, idempotent scaffolding, size caps, `@path` imports, cycle refusal, section order |
 | `repl` | 4 | slash commands, rendering, session state |
 | `config` | 4 | defaults, JSON, env expansion, gateway order |
 | `brain` | 4 | failover, rate-limit parking, circuit breaker, message shapes |
 | `spawn` | 3 | a real `git status` runs; refusals never reach `fork` |
 | `text` | 2 | ASCII folding, tool-name normalisation |
 | `bench` | 1 | the harness runs and emits numbers |
-| **total** | **87** | |
+| **total** | **96** | |
 
 The tests are the crate's `#[cfg(test)]` modules; the Rattle compiler runs them
 through `--tests` and `test-list`, and `rustc` runs the same functions today.

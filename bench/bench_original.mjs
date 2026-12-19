@@ -9,7 +9,7 @@
 //
 // Prints one JSON object on stdout. Diagnostics go to stderr.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -149,12 +149,17 @@ const fsMs = runOnce(() => {
 fs.rmSync(temp, { recursive: true, force: true });
 
 // ── shell tool ──────────────────────────────────────────────────────────────
+// A throwaway repository, so both implementations run `git status` on the same
+// amount of work instead of on whatever their own checkout happens to contain.
+const shellRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-bench-shell-'));
+spawnSync('git', ['init', '-q', shellRoot], { stdio: 'ignore' });
 const shellRuns = 3;
 const shellMs = runOnce(() => {
   for (let i = 0; i < shellRuns; i++) {
-    runBash('git status', { cwd: repo, timeoutMs: 30000 });
+    runBash('git status', { cwd: shellRoot, timeoutMs: 30000 });
   }
 });
+fs.rmSync(shellRoot, { recursive: true, force: true });
 
 // ── startup and peak RSS ────────────────────────────────────────────────────
 function spawnMeasured(args) {
