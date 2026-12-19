@@ -208,3 +208,33 @@ test('chat: sub-agent brain calls count in session usage and the task ledger', a
   assert.equal(chat.usage().calls, 2, 'main call + delegated call');
   assert.equal(chat.taskLog()[0].calls, 2, 'the task ledger includes the child');
 });
+
+test('chat: compaction carries custom instructions, one-off overrides standing', async () => {
+  const root = tmpRoot();
+  const { tools, harness } = makeBuddy(root);
+  const prompts = [];
+  const router = {
+    order: ['fake'],
+    chat: async (messages) => {
+      prompts.push(String(messages[0]?.content || ''));
+      return { text: 'summary text', model: 'fake', gateway: 'fake', latencyMs: 1 };
+    },
+  };
+  const chat = createChat({ router, tools, harness, compactInstructions: 'Keep API names and the failing test.' });
+  for (const content of ['one', 'two', 'three', 'four', 'five', 'six']) chat.messages.push({ role: 'user', content });
+  const r = await chat.compactNow('Focus on the migration plan.');
+  assert.equal(r.compacted, true);
+  assert.match(prompts[0], /Focus on the migration plan\./);
+  assert.doesNotMatch(prompts[0], /Keep API names/, 'one-off replaces the standing instruction');
+
+  const standing = [];
+  const chat2 = createChat({
+    router: { order: ['fake'], chat: async (messages) => { standing.push(String(messages[0]?.content || '')); return { text: 's', model: 'f', gateway: 'f', latencyMs: 1 }; } },
+    tools,
+    harness,
+    compactInstructions: 'Keep API names and the failing test.',
+  });
+  for (const content of ['a', 'b', 'c', 'd', 'e', 'f']) chat2.messages.push({ role: 'user', content });
+  await chat2.compactNow();
+  assert.match(standing[0], /Keep API names and the failing test\./);
+});

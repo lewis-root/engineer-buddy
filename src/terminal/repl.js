@@ -98,7 +98,7 @@ export const SLASH_DESCRIPTIONS = {
   new: 'Fresh conversation (memory + experience persist)',
   clear: 'Clear screen and conversation',
   screen: 'Clear the screen',
-  compact: 'Summarize old context to free space',
+  compact: 'Summarize old context to free space — /compact <instructions> focuses the summary',
   context: 'Show the context budget: what fills the window, chars + est. tokens',
   map: 'Show the repo map (aider-style: files + top symbols, churn-ranked)',
   model: 'Pin a gateway first (e.g. /model kilo)',
@@ -419,7 +419,7 @@ export async function createBuddySession({ root = process.cwd(), router, yolo = 
   });
   // todoState is shared: the todo tool writes it (local.js), compaction reads
   // it (todo v2 plan anchor) — one object, one truth.
-  const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, environment, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, providerRoles: getChatSetting(root, 'providerRoles', null), refinement: getChatSetting(root, 'refinement', null), whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true });
+  const session = createChat({ router, tools, harness, skills, charBudget, approval, modes, todoState, hooks, permissions: perms, yolo, root, environment, onEvent, repoMap, effort, streaming, onStream, routing, toolCallCap: toolCap.cap, providerRoles: getChatSetting(root, 'providerRoles', null), refinement: getChatSetting(root, 'refinement', null), whyContract: process.env.BUDDY_WHY_CONTRACT === '1' || getChatSetting(root, 'whyContract', false) === true, compactInstructions: getChatSetting(root, 'compactInstructions', null) });
   // Sub-agents call the router directly; point their usage tap at the chat
   // ledger so /cost, /stats and per-task totals include delegated work.
   tools.find((t) => t.name === 'task')?.setUsageTap?.((ev) => session.recordExternalUsage(ev));
@@ -1273,7 +1273,7 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
             ].map(([k, d]) => `    ${c.bold(k.padEnd(20))} ${c.dim(d)}`),
             `  ${c.bold(c.cyan('Brain & context'))}`,
             ...[
-              ['/compact', 'summarize old context now to free space'],
+              ['/compact [instructions]', 'summarize old context now; optional instructions focus the summary'],
               ['/context', 'token budget breakdown — system prompt, harness, conversation'],
               ['/map', 'repo map — files + top symbols, ranked by git churn (aider-style)'],
               ['/cost', 'usage: brain calls, est. tokens, $0.00'],
@@ -1368,9 +1368,13 @@ export async function startRepl({ router, root = process.cwd(), config = {}, yol
       case 'compact': {
         const s = busySpinner('compacting context');
         try {
-          const r = await chat.compactNow();
+          const r = await chat.compactNow(args.trim() || null);
           s.stop();
-          say(r.compacted ? `\n  ↺ compacted — ${r.messages} messages remain (summary + recent tail)\n` : '\n  nothing to compact yet — history is short\n');
+          say(
+            r.compacted
+              ? `\n  ↺ compacted — ${r.messages} messages remain (summary + recent tail)${args.trim() ? ' · custom instructions applied' : ''}\n`
+              : '\n  nothing to compact yet — history is short\n'
+          );
         } catch (e) {
           s.stop();
           say(`\n  ${c.red('compact failed')}: ${truncate(e.message, 200)}\n`);

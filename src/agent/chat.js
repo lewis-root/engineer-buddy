@@ -134,6 +134,7 @@ export function createChat({
   streaming = null, // mutable { enabled: boolean } — /stream on|off; deltas flow only when truthy-enabled AND onStream is set
   onStream = null, // (fragment: string) => void — raw gateway deltas as they arrive (TUI thought line); null = buffered chat
   whyContract = false, // v0.46: hard-bounce why-less decision calls (opt-in; default teaches in-band — see the WHY CONTRACT block)
+  compactInstructions = null, // user's standing summary instructions (chat.compactInstructions); /compact <text> overrides once
   routing = null, // v0.56 multi-model routing: { mode:'auto'|'off', tiers:{name:'strong'|'general'|'fast'} } — tiers are the OPERATOR's declaration (buddy.config.json); undeclared = inert
   toolCallCap = Infinity, // v0.64.1: per-tool per-turn cap for tools that declare NO maxCalls of their own. Infinity (the default) = REMOVED — a research turn reads as many files as the task needs; the live probe burned 6 fs_reads and died. A tool's DECLARED maxCalls (task's stampede guard, planmode's 3, gitwrite's 8) always wins; chat.toolCallCap in .buddy/settings.json re-arms a global cap.
   providerRoles = null, // opt-in per-role gateway preferences with normal fallback
@@ -248,7 +249,7 @@ export function createChat({
 
   const historyChars = () => messages.reduce((n, m) => n + m.content.length, 0);
 
-  async function maybeCompact(force = false) {
+  async function maybeCompact(force = false, instructions = null) {
     const chars = historyChars();
     if (force) {
       // /compact — always tries.
@@ -280,6 +281,10 @@ export function createChat({
               (modes?.plan
                 ? ' Note: plan mode is ACTIVE — research is read-only and the work must end by calling exit_plan with the plan.'
                 : '') +
+              (() => {
+                const extra = truncate(String(instructions ?? compactInstructions ?? '').trim(), 2000);
+                return extra ? ` Follow these user instructions for the summary exactly: ${extra}` : '';
+              })() +
               ` Plain text only.\n\n` +
               truncate(head.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n'), 40000),
           },
@@ -414,9 +419,9 @@ export function createChat({
   }
 
   /** Force a compaction pass now (slash /compact). */
-  async function compactNow() {
+  async function compactNow(instructions = null) {
     const before = compactCount;
-    await maybeCompact(true);
+    await maybeCompact(true, instructions);
     return { compacted: compactCount > before, messages: messages.length };
   }
 

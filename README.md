@@ -85,6 +85,11 @@ npm run test:ci
 
 The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
 
+## What changed in 0.75.0
+
+- **Custom compaction instructions.** `/compact <instructions>` now tells the summarizer what to keep for this one compaction (for example: "keep the API names and the failing test"). A standing `chat.compactInstructions` in `.buddy/settings.json` applies to auto-compaction too; the one-off form replaces it for that run.
+- **Tests.** 1,828 total · 1,819 pass · 0 fail · 9 environment skips. Coverage pins the standing instruction, the one-off override, and the summary prompt.
+
 ## What changed in 0.74.0
 
 - **Delegated work is now counted.** Sub-agent brain calls go straight to the router, outside the main chat loop, so `/cost`, `/stats` and the per-task ledger used to under-report every `task` run. The task tool now taps each child call into the chat ledger and keeps a per-agent breakdown; `/stats` and `/cost` show a `sub-agents` line with calls and tokens.
