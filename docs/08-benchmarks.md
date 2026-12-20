@@ -178,15 +178,15 @@ afterwards.
 
 | implementation | success | median wall ms | calls/run | prompt kB/run | prompt tokens/run |
 |---|---|---|---|---|---|
-| original (Node) | 5/5 | 278 | 3.0 | 46.3 | 11,295 |
+| original (Node) | 5/5 | 278-291 | 3.0 | 46.3 | 11,295 |
 | native, stage 1 | 5/5 | 8 | 3.0 | 16.8 | 4,032 |
 | native, stage 4 | 5/5 | **4** | 3.0 | 16.8 | 4,032 |
 | mirror (rustc -O) | 5/5 | 4 | 3.0 | 16.8 | 4,032 |
 
 **With model latency removed, the Rattle build completes a three-turn coding
-task 70x faster than the Node original** (4 ms against 278 ms), and the rustc
-mirror lands in between (4 ms), which is what one expects if the port's design
-is the constant and the compiler is a small term. The same 3 model calls happen
+task 70x faster than the Node original** (4 ms against 278-291 ms over two
+runs), and the rustc mirror lands in between (4 ms), which is what one expects
+if the port's design is the constant and the compiler is a small term. The same 3 model calls happen
 in every case, so the turn count is identical; the difference is the ~290 ms of
 Node startup and interpretation that the original pays on every run.
 
