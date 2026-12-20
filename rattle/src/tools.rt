@@ -88,6 +88,9 @@ pub struct Dispatcher<'a> {
     pub root: String,
     pub policy: Policy,
     pub shell: ShellRunner<'a>,
+    /// Who answers `ask`, or `None` when nobody can. Owned by the session, so
+    /// two dispatchers in one process cannot see each other's approver.
+    pub approver: Option<crate::approval::Approver>,
     pub max_output_chars: usize,
     pub max_search_hits: usize,
     pub max_list_entries: usize,
@@ -104,24 +107,26 @@ impl<'a> Dispatcher<'a> {
                 return Observation::error(format!("unknown tool \"{}\". Available: {}", tool, names.join(", ")));
             }
         };
-        match self.policy.decide(tool, args) {
-            Verdict::Deny => {
-                return Observation::error(format!("denied by policy: {}", tool));
-            }
-            Verdict::Ask if spec.category == Category::Read || spec.category == Category::Plan => {}
-            Verdict::Ask => {
-                // Only risky calls are gated, as in the original: a read is
-                // never worth a prompt. A non-interactive run has nobody to
-                // ask; treat ask as deny and say so, rather than silently
-                // allowing the call.
-                if !crate::approval::ask(tool, &args.to_string()) {
-                    return Observation::error(format!(
-                        "needs approval: {} (denied — no approver, or the approver said no)",
-                        tool
-                    ));
-                }
-            }
-            Verdict::Allow => {}
+        // Only risky calls are gated, as in the original: a read is never
+        // worth a prompt. A non-interactive run has nobody to ask; treat ask
+        // as deny and say so, rather than silently allowing the call. The
+        // decision itself is `approval::permitted`, which is proved; this
+        // only asks the question when the answer can change the outcome.
+        let verdict = self.policy.decide(tool, args);
+        let read_only = spec.category == Category::Read || spec.category == Category::Plan;
+        let answer = if crate::approval::asks_human(verdict, read_only) {
+            Some(crate::approval::ask(self.approver, tool, &args.to_string()))
+        } else {
+            None
+        };
+        if !crate::approval::permitted(verdict, read_only, answer) {
+            return match verdict {
+                Verdict::Deny => Observation::error(format!("denied by policy: {}", tool)),
+                _ => Observation::error(format!(
+                    "needs approval: {} (denied — no approver, or the approver said no)",
+                    tool
+                )),
+            };
         }
         if tool == "test" {
             return self.run_test(&args.str_or("target", ""));
@@ -596,6 +601,7 @@ mod tests {
             root,
             policy: Policy::from_rules(&["*"], &[], DefaultMode::Allow),
             shell: &echo_shell,
+            approver: None,
             max_output_chars: 1000,
             max_search_hits: 20,
             max_list_entries: 50,
@@ -751,6 +757,7 @@ mod tests {
             root: temp_root("deny"),
             policy: Policy::from_rules(&[], &["fs_write(.env*)"], DefaultMode::Allow),
             shell: &echo_shell,
+            approver: None,
             max_output_chars: 100,
             max_search_hits: 10,
             max_list_entries: 10,
@@ -805,11 +812,11 @@ mod tests {
             root: root.clone(),
             policy: Policy::from_rules(&[], &[], DefaultMode::Ask),
             shell: &echo_shell,
+            approver: None,
             max_output_chars: 1000,
             max_search_hits: 20,
             max_list_entries: 50,
         };
-        crate::approval::clear();
         let args = Json::Obj(vec![("path".to_string(), Json::Str("a.txt".to_string()))]);
         let read = dispatcher.dispatch("fs_read", &args);
         assert!(read.ok, "{}", read.text);
@@ -818,14 +825,23 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_verdict_follows_the_installed_approver() {
+    fn an_ask_verdict_follows_the_session_approver() {
         let root = format!("{}/buddy-approval-{}", std::env::temp_dir().display(), std::process::id());
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let dispatcher = Dispatcher {
+        fn refuse(_tool: &str, _args: &str) -> bool {
+            false
+        }
+        fn approve(_tool: &str, _args: &str) -> bool {
+            true
+        }
+
+        let policy = Policy::from_rules(&[], &[], DefaultMode::Ask);
+        let build = |approver: Option<crate::approval::Approver>| Dispatcher {
             root: root.clone(),
-            policy: Policy::from_rules(&[], &[], DefaultMode::Ask),
+            policy: policy.clone(),
             shell: &echo_shell,
+            approver,
             max_output_chars: 1000,
             max_search_hits: 20,
             max_list_entries: 50,
@@ -835,27 +851,17 @@ mod tests {
             ("content".to_string(), Json::Str("hello".to_string())),
         ]);
 
-        fn refuse(_tool: &str, _args: &str) -> bool {
-            false
-        }
-        fn approve(_tool: &str, _args: &str) -> bool {
-            true
-        }
-
-        crate::approval::clear();
-        let denied = dispatcher.dispatch("fs_write", &args);
+        let denied = build(None).dispatch("fs_write", &args);
         assert!(!denied.ok);
         assert!(denied.text.contains("needs approval"), "{}", denied.text);
         assert!(!std::path::Path::new(&root).join("a.txt").exists());
 
-        crate::approval::set(refuse);
-        assert!(!dispatcher.dispatch("fs_write", &args).ok);
+        assert!(!build(Some(refuse)).dispatch("fs_write", &args).ok);
+        assert!(!std::path::Path::new(&root).join("a.txt").exists());
 
-        crate::approval::set(approve);
-        let allowed = dispatcher.dispatch("fs_write", &args);
+        let allowed = build(Some(approve)).dispatch("fs_write", &args);
         assert!(allowed.ok, "{}", allowed.text);
         assert_eq!(std::fs::read_to_string(std::path::Path::new(&root).join("a.txt")).unwrap(), "hello");
-        crate::approval::clear();
         let _ = std::fs::remove_dir_all(&root);
     }
 }

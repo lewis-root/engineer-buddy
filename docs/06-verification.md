@@ -153,7 +153,8 @@ text       proved       config     proved
 json       proved       brain      proved
 diff       proved       policy     proved
 protocol   proved       tokens     proved
-paths      proved
+paths      proved       approval   proved
+tools      proved       agent      proved
 whole crate: 6 foreign functions block a verdict
 ```
 
@@ -165,9 +166,14 @@ runs the AnTT checker over each one. Core takes 20 s, std 31 s, the rest under
 `--only NAME` restricts `theorem` to the functions under one module and to the
 functions they call, which is what makes a per-module result meaningful: a pass
 means every goal in that closure was discharged, and a failure names the goal.
-Nine of the crate's modules pass, and the two that do not (`tools`, `agent`)
-fail with `no rule proves this statement: this makes or follows a raw pointer`,
-because their closure reaches the `extern "C"` block in `os.rt`.
+All twelve modules pass.
+
+`tools` and `agent` used to be the two that did not: their closure reached an
+approver hook kept in a process-wide `static APPROVER: AtomicPtr<Approver>`,
+which costs `unsafe` to store, load and free. Moving the
+approver onto the dispatcher as a field (`approval.rt`) took the `unsafe` out of
+the closure, and both modules are now proved. That is a correctness win that
+came from a design change the prover forced, not one it merely checked.
 
 #### What was proved, and how the result was checked
 
@@ -185,8 +191,37 @@ than trusts:
 | `message` never panics | `rattle/src/paths.rt` | proved |
 | `resolve_in_root` never panics | `rattle/src/paths.rt` | proved: no hostile path reaches an unwrap or a slice bound |
 
-A pass is only worth reporting if a failure is reported too, so two of them were
-run against a deliberately broken copy:
+#### The approval gate
+
+`approval.rt` holds the whole decision, as four `ensures` claims the prover
+discharged:
+
+| claim | what it says |
+| --- | --- |
+| `asks_human` | only an `ask` on a non-read-only call reaches a human |
+| `answer_is_yes` | nobody to ask is a no |
+| `permitted` | the four-way table: `deny` never, `ask` + nobody never, `ask` + a no never, `allow` (and reads under `ask`) yes |
+| `ask` | with no approver installed the answer is no |
+
+The call through the hook itself is **not** proved, and cannot be: Rattle models
+a function pointer with no contract as `promising_nothing`, so a function that
+calls one may panic. The proved part is the decision, which is where the
+security rule lives; the unproved part is one call that does nothing but return
+a `bool` a human typed.
+
+Two mutations were run against the gate, and both were rejected:
+
+```
+$ # permitted: Deny => true
+error: `approval-permitted` has goals that its tactic doesn't prove
+
+$ # ask: None => true
+error: `approval-ask` has goals that its tactic doesn't prove
+```
+
+The originals were restored and re-proved. A pass is only worth reporting if a
+failure is reported too, so the `#[never_panics]` claims were run against a
+deliberately broken copy as well:
 
 ```
 $ # is_ident with `if text.len() > 100 { panic!("control") }` added
@@ -220,6 +255,13 @@ Two facts about the setup are worth recording, since both were needed:
   Lib.antt=rattle/specs/Lib.antt --antt Lib.antt=rattle/proofs/Lib.antt`. Passing
   the spec as `--antt` silently gives the prover an empty proof file, so the
   default tactic in `proofs/Lib.antt` never runs.
+- `proofs/Invariants.antt` is a third argument, and `scripts/rattle-prove.sh`
+  did not pass it until a contract about a loop made the omission visible. The
+  prover reads a loop invariant from that file and only from it; without the
+  flag every loop's invariant is `⊤`, which cannot be told apart from "the
+  prover had nothing to say". The script now passes
+  `--antt Invariants.antt=buddy/proofs/Invariants.antt` to both the per-module
+  and the whole-crate run, and `proofs/Invariants.antt` records the shape.
 
 #### The next claims, and what each one needs
 

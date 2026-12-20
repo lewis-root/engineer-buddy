@@ -17,3 +17,11 @@ from std.Path use ◌≡◌
 
 abbrev pub All : {A : Type 0} → List A → (A → Type 0) → Type 0
 All {A} all Holds = (index : ℕ) (item : A) → get_elem? all index ≡ some item → Holds item
+
+-- The policy verdict. A contract that has to say "this is a deny" names a
+-- constructor, so the three are a data type here and `impl Model for Verdict`
+-- in `policy.rt` maps each one to the constructor it is.
+pub data Verdict : Type 0 where
+  Allow : Verdict
+  Deny : Verdict
+  Ask : Verdict

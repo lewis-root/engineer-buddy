@@ -44,6 +44,34 @@ layer. This blocks the default keyless gateways (`kilo`, `llm7`,
 
 `05-dependencies.md` §4 lists the three ways out. None is implemented.
 
+## 2a. What the prover still cannot reach
+
+Three things, stated separately because they are different kinds of gap.
+
+1. **The six foreign functions.** `fork`, `execve`, `waitpid`, `kill`, `poll`
+   and `signal` in `os.rt` have no safe wrapper in `std::os::linux`, so they stay
+   `unsafe extern "C"`. A proved function may not call a foreign unsafe one, so
+   the whole-crate verdict stays withheld — six lines of output, and nothing
+   else. `06-verification.md` §5 lists them and why each one cannot move.
+2. **A call through a function pointer.** Rattle models a `fn` pointer with no
+   contract as `promising_nothing`, so calling one may panic. That is why
+   `approval::ask` states only the no-approver case, and why `#[never_panics]`
+   is not claimed on it or on the dispatcher that calls it. The *decision* the
+   gate makes is proved; the *call* to a human is not, and cannot be without a
+   contract language for hooks that the compiler does not have.
+3. **A contract about a loop body.** `paths::fold_pieces` would ideally carry
+   `ensures { every piece it keeps is a name }` — a segment that is not empty,
+   `.` or `..` — because that is what keeps a resolved path under its root. The
+   invariant machinery works: `proofs/Invariants.antt` reaches the prover, the
+   `returns` goal was discharged from it, and only `loop-piece-preserved` was
+   left. That goal needs the SSA merge value of the pop and push branches
+   (`x11 ∷ take x15 x12`) related back to the head invariant, and it needs the
+   string comparisons against the `""`, `"."` and `".."` literals unfolded; the
+   default tactic does neither and I could not finish the step by hand. The
+   contract is therefore **not claimed**, and `paths` proves panic-freedom
+   rather than containment. What the loop does is covered by tests
+   (`tools::tests` walk `..` out of the root and expect a refusal).
+
 ## 3. Tool coverage
 
 14 of ~78 declared tool names are ported: the core set the original lists in

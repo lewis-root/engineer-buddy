@@ -1,0 +1,23 @@
+-- Copyright 2026 Buddy Code contributors
+-- SPDX-License-Identifier: MIT
+--
+-- Loop invariants the crate's proofs need.
+--
+-- A `for` loop's invariant is given here, one field per loop, as a function
+-- from the loop's state record to the proposition it keeps. `scripts/rattle-prove.sh`
+-- passes this file as `--antt Invariants.antt=...`, which it did not do until
+-- now: without the flag the prover reads no invariant and every loop is `⊤`,
+-- so a contract about a loop silently becomes unprovable.
+--
+-- No loop needs an invariant at present. `paths::fold_pieces` did, and the
+-- shape below reached the prover — `returns` was discharged from it — but the
+-- step that keeps it across the body could not be finished, so the contract
+-- that needed it is not claimed. See docs/10-limitations.md.
+--
+-- mod invariants ⦃this_target : ThisTarget⦄ where
+-- from Rattle.buddy.crate.given use paths-fold_pieces-given
+-- from Rattle.buddy.specs use All, IsName
+-- abbrev pub paths-fold_pieces {𝓁} : paths-fold_pieces-given {𝓁, _}
+-- paths-fold_pieces = record {
+--     loop-piece = λ it. All it.parts (λ piece. IsName piece.now);
+-- };

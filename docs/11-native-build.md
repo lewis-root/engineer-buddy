@@ -254,8 +254,8 @@ error: this step's executable has no verdict, so it needs `--unproved`
 ```
 
 A verdict is what the `theorem` step writes for a crate that has contracts and
-proofs. The crate now has both, module by module — eight modules pass `--only`
-and six functions carry a proved `#[never_panics]` (see `06-verification.md`) —
+proofs. The crate now has both, module by module — twelve modules pass `--only`
+and eight functions carry a proved `#[never_panics]` (see `06-verification.md`) —
 but no verdict covers the *executable*, because `os.rt` is an `extern "C"`
 boundary that no theorem reaches. So:
 
@@ -265,4 +265,6 @@ boundary that no theorem reaches. So:
 - what the compiler *did* establish is a type check of every function, which is
   a real property (no use-after-free, no aliasing violations in safe code) but
   not a functional-correctness proof;
-- `specs/Lib.antt` stays empty because nothing can discharge it yet.
+- `specs/Lib.antt` states the vocabulary the theorems use (`specs.All`, its
+  lemmas, `specs.Allow`/`Deny`/`Ask`), and `contracts` checks it before
+  `theorem` runs.

@@ -18,11 +18,32 @@ marked *absent* and the function-pointer row.
 | `#![dialect(Rust)]` | works | the port is written in this dialect; `?`, closures, `impl Trait`, `match`, iterators, `unsafe` |
 | `#[derive(Clone, Copy, Default, Drop, Eq, Hash, Ord, PartialEq, PartialOrd)]` | works | built into the compiler (`resolve/src/macros.rt`) |
 | `#[derive(Debug)]` | works | a macro derive in `std` |
-| `static X: AtomicUsize = AtomicUsize::new(0)` | works, with `const_eval` | `approval.rt` uses it |
+| `static X: AtomicUsize = AtomicUsize::new(0)` | works, with `const_eval` | `signals.rt` uses it |
 | `unsafe extern "C" { fn ..; }` | works | needs an image built with `cc`; see `11-native-build.md` |
 | `static mut`, `union`, `#[repr(packed)]`, `#[repr(C)]` enums, `asm!`, `core::arch` | **absent** | the port uses none of them |
 | statics inside `extern` blocks, `#[link]`, `GlobalAlloc` | **absent** | the port uses none |
 | proc macros, build scripts, a package manager | **absent** | the port has a hand-written `build.sh` and no proc macros |
+
+### What a hook in a static cost
+
+The first approval gate kept its approver in a process-wide
+`static APPROVER: AtomicPtr<Approver>`, because Rattle has no cast from a
+function to an integer and `AtomicPtr` is the only atomic that can hold one.
+That shape works — the port built and ran with it — and it was replaced anyway,
+for two reasons that the compiler made visible:
+
+1. `AtomicPtr` costs `unsafe`: `Box::into_raw` to store, `*const` to load, and
+   `Box::from_raw` to free the old one on replacement. Freeing the old box while
+   another thread is inside the hook that loaded it is a use-after-free, and
+   nothing in the language prevents it.
+2. The `unsafe` block sat in the closure of `tools` and `agent`, so both modules
+   failed `theorem` with *no rule proves this statement: this makes or follows a
+   raw pointer*.
+
+The approver is now a field on `Dispatcher<'a>` — `Option<Approver>` — passed
+down from the session. No allocation, no pointer, no static, and the two modules
+are proved. The lesson generalises: in Rattle a hook is cheaper to hold in a
+value than in a global.
 
 ## Standard library, as the port uses it
 
@@ -39,7 +60,7 @@ marked *absent* and the function-pointer row.
 | `[T]::sort_unstable_by`, `[&str]::join` | works |
 | `String::from_utf8_lossy` | works |
 | `str::split_whitespace` | **absent** (only `split_ascii_whitespace`) — the port now uses the ASCII form in 2 places |
-| function-to-integer cast, `f as usize` | **absent** — the port holds a boxed `AtomicPtr<Approver>` instead (`approval.rt`, `signals.rt`) |
+| function-to-integer cast, `f as usize` | **absent** — `signals.rt` holds a boxed `AtomicPtr` instead; `approval.rt` keeps its approver in a struct field and needs neither |
 | a `fn(..)` parameter in an `extern "C"` declaration | works — `signal(signum, extern "C" fn(i32))` compiles and the handler fires |
 | `AtomicPtr<T>`, `Box::into_raw`, `Box::from_raw`, `ptr::null_mut` | works |
 | `[T]::sort_by` | **absent** (only `sort_unstable_by`) — the port uses `sort_unstable_by` |

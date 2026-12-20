@@ -33,10 +33,13 @@ On an idle host the Rattle build is 2-5x faster than Node on parsing, policy,
 globbing and diffing, within 1.1-1.45x of `rustc -O` on the same sources, 179x
 faster to start (0.86 ms against 155 ms) and 35x smaller in memory (2.2 MB
 against 76 MB); it compiles from source in 1.92 s cold, 0.27 s warm. It is also
-13 tools against 78 and 12 slash commands against 38. No theorem has been
-checked: the prover is present from stage 2 on, but this crate has no contracts
-or proofs and one `extern "C"` module, and the compiler refuses a proved build
-with `error: this step's executable has no verdict, so it needs --unproved`.
+13 tools against 78 and 12 slash commands against 38. Twelve modules of the
+crate carry theorems the prover checked — `text`, `json`, `diff`, `protocol`,
+`config`, `brain`, `policy`, `tokens`, `paths`, `approval`, `tools`, `agent` —
+and eight functions carry a proved `#[never_panics]`. The *executable* still has
+no verdict: `os.rt` is an `extern "C"` boundary of six functions, and the
+compiler refuses a proved build with `error: this step's executable has no
+verdict, so it needs --unproved`.
 `docs/11-native-build.md`, `docs/10-limitations.md` and `docs/08-benchmarks.md`
 state exactly what was measured and what was not.
 
@@ -129,7 +132,7 @@ do and do not say.
 .
 ├── original/            the Node implementation, unmodified
 ├── rattle/              the Rattle implementation
-│   ├── src/             16 modules: the loop, the router, the tools, the policy
+│   ├── src/             23 modules: the loop, the router, the tools, the policy
 │   ├── specs/Lib.antt   the contract vocabulary (empty: the claims need none yet)
 │   └── proofs/Lib.antt  the default tactic
 ├── bench/               microbenchmarks for both, and the comparison report

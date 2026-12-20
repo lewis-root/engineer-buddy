@@ -105,6 +105,7 @@ pub fn run(iterations: usize) -> Json {
         root: edit_root.clone(),
         policy: Policy::from_rules(&["*"], &[], DefaultMode::Allow),
         shell: &crate::tools::no_shell,
+        approver: None,
         max_output_chars: 8_000,
         max_search_hits: 10,
         max_list_entries: 10,

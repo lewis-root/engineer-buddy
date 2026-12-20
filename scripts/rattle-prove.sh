@@ -41,7 +41,7 @@ OUT="$HERE/build/proof"
 NATIVE="$HERE/build/native"
 LOGIC="$HERE/build/logic"
 THREADS="${THREADS:-4}"
-MODULES="text,json,diff,protocol,config,brain,policy,tokens,paths"
+MODULES="text,json,diff,protocol,config,brain,policy,tokens,paths,approval,tools,agent"
 order=(core os access heap global alloc std)
 declare -A below=(
   [core]=""
@@ -151,6 +151,7 @@ prove() {
       "${theorem_args[@]}" \
       --spec Lib.antt=buddy/specs/Lib.antt --spec Lemmas.antt=buddy/specs/Lemmas.antt \
       --antt Lib.antt=buddy/proofs/Lib.antt \
+      --antt Invariants.antt=buddy/proofs/Invariants.antt \
       --only "$module" $mode \
       --output "$OUT/theorem-$module" buddy/src/main.rt ) >"$log" 2>&1
 }
@@ -178,6 +179,7 @@ if [ "$do_full" = 1 ]; then
       "${theorem_args[@]}" \
       --spec Lib.antt=buddy/specs/Lib.antt --spec Lemmas.antt=buddy/specs/Lemmas.antt \
       --antt Lib.antt=buddy/proofs/Lib.antt \
+      --antt Invariants.antt=buddy/proofs/Invariants.antt \
       --trial --output "$OUT/theorem-all" buddy/src/main.rt ) >"$OUT/logs/theorem-all.log" 2>&1 || true
   foreign=$(grep -c 'is foreign and unsafe' "$OUT/logs/theorem-all.log" || true)
   printf 'whole crate: %s foreign functions block a verdict (see logs/theorem-all.log)\n' \

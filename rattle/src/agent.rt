@@ -391,6 +391,7 @@ mod tests {
             root: root.to_string(),
             policy: Policy::from_rules(&["*"], &[], DefaultMode::Allow),
             shell: &echo_shell,
+            approver: None,
             max_output_chars: 2000,
             max_search_hits: 10,
             max_list_entries: 20,

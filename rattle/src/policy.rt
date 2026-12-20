@@ -8,12 +8,20 @@
 #![dialect(Rust)]
 
 use crate::json::Json;
+use core::marker::Model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
     Deny,
     Ask,
+}
+
+impl Model for Verdict {
+    ghost Value = { specs.Verdict };
+    ghost Allow = { specs.Allow };
+    ghost Deny = { specs.Deny };
+    ghost Ask = { specs.Ask };
 }
 
 #[derive(Clone, Debug, PartialEq)]
