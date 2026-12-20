@@ -19,7 +19,7 @@ read from `engineer-buddy --help` and from `src/index.js`.
 | `models` | model catalogue | — | Not ported |
 | `providers` | provider catalogue | — | Not ported |
 | `discover` | gateway discovery | — | Not ported |
-| `capabilities` | tool/skill registry | — | Not ported |
+| `capabilities` | curated catalogue of its own modules | the port's own registry: every tool, slash command and skill as JSON, with the risk label the policy gate uses | Partial — same question, different content: the original describes its module catalogue, the port describes what the running binary can do |
 | `self-audit` | gap report | — | Not ported |
 | `init` | scaffold the harness | `init`, plus automatic scaffolding on every start | Ported |
 | `toolsmith` | tool scaffolding | — | Not ported |
@@ -41,7 +41,7 @@ read from `engineer-buddy --help` and from `src/index.js`.
 | `dep-audit` | dependency audit | — | Not ported |
 | `triage` | issue triage | — | Not ported |
 | `release-notes` | changelog from git | — | Not ported |
-| `tools` | *(no equivalent: the catalog is printed by `capabilities`)* | tool catalog | **New** |
+| `tools` | *(no equivalent: `capabilities` prints a metadata catalogue)* | tool catalog, one line per tool | **New** |
 | `policy "cmd"` | *(no equivalent: `self-audit` reports the boundary)* | prints `allow` or `deny: reason` | **New** — the boundary as a query, so it can be tested |
 | `-c`, `-r <name>`, `--replay`, `--retrace` | JSONL sessions, replay, time travel | — | Not ported — needs the session store |
 | `--worktree` | git worktree session | — | Not ported |

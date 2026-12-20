@@ -12,7 +12,7 @@ Rattle's sense, and this crate does not have it yet.
 | The sources are syntactically valid Rust-subset Rattle | **Checked** | `scripts/rustc-check.sh` (host `rustc`, `cargo check --tests`, 0 errors) |
 | The sources are accepted by the *Rattle* compiler | **Checked** | stage 1 compiles the crate to an object, `imports` + `cc` + `link` produce `build/native/buddy`, and it runs; see `11-native-build.md` |
 | Memory safety, no use-after-free, no data races | **Not established** | it would follow from a *proved* build; the compiler refuses one ("no verdict") |
-| 112 behavioural tests pass | **Tested** | `scripts/rattle-test.sh` → `112 passed, 0 failed` |
+| 114 behavioural tests pass | **Tested** | `scripts/rattle-test.sh` → `114 passed, 0 failed` |
 | Functional contracts hold | **Not established** | no function carries a contract yet; `specs/Lib.antt` is an empty vocabulary |
 | The shell policy rejects the commands it claims to | **Tested**, not proven | `shell::tests`, 19 allowed shapes, 10 rejected shapes |
 
@@ -60,11 +60,11 @@ never seen is worse than writing none: it looks like verification and is not.
 
 ## 4. What the tests do establish
 
-112 tests, all behavioural, no mocks of the code under test:
+114 tests, all behavioural, no mocks of the code under test:
 
 | Module | Tests | Covers |
 |---|---|---|
-| `tools` | 13 | path scoping, read/write/replace/append, multi-edit atomicity, glob, search, test-runner detection |
+| `tools` | 14 | path scoping, read/write/replace/append, multi-edit atomicity, glob, search, test-runner detection, the capability registry |
 | `protocol` | 10 | JSON extraction from prose and fences, truncation, repair, step shapes |
 | `http` | 8 | request building, chunked decoding, header lookup, SSE framing |
 | `policy` | 6 | rule parsing, glob, domain matching, deny precedence |
@@ -78,13 +78,13 @@ never seen is worse than writing none: it looks like verification and is not.
 | `signals` | 1 | the SIGINT handler sets the flag, `clear` unsets it |
 | `repomap` | 6 | symbol extraction in four languages, churn ranking, caps and truncation marker, empty tree, skipped directories |
 | `harness` | 8 | defaults, idempotent scaffolding, size caps, `@path` imports, cycle refusal, section order |
-| `repl` | 4 | slash commands, rendering, session state |
+| `repl` | 5 | slash commands, rendering, session state, the catalog the help text and `capabilities` share |
 | `config` | 4 | defaults, JSON, env expansion, gateway order |
 | `brain` | 4 | failover, rate-limit parking, circuit breaker, message shapes |
 | `spawn` | 3 | a real `git status` runs; refusals never reach `fork` |
 | `text` | 2 | ASCII folding, tool-name normalisation |
 | `bench` | 1 | the harness runs and emits numbers |
-| **total** | **112** | |
+| **total** | **114** | |
 
 The tests are the crate's `#[cfg(test)]` modules; the Rattle compiler runs them
 through `--tests` and `test-list`, and `rustc` runs the same functions today.

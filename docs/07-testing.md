@@ -43,7 +43,7 @@ scripts/rustc-check.sh --test     # 88 passed; 0 failed
 ### 2.1 Under the Rattle compiler, with no rustc and no Bazel
 
 ```bash
-scripts/rattle-test.sh                  # build the tests, run all 112
+scripts/rattle-test.sh                  # build the tests, run all 114
 scripts/rattle-test.sh --compare-mirror # also check the name sets agree
 scripts/rattle-test.sh --filter policy  # one module
 ```
@@ -51,7 +51,7 @@ scripts/rattle-test.sh --filter policy  # one module
 Result, reproducible from a clean checkout with `build/native/libs` present:
 
 ```
-112 passed, 0 failed
+114 passed, 0 failed
 ```
 
 The path is the compiler's own, run by hand. `interface`, `codegen-interface`,
@@ -71,7 +71,7 @@ panic cannot be mistaken for a pass.
 
 | measurement | native (Rattle) | rustc mirror |
 |---|---|---|
-| tests | 112 | 112 |
+| tests | 114 | 114 |
 | names identical | yes (`--compare-mirror`) | — |
 | build + run, whole script | **1.04 s** | 2.5 s + 0.04 s |
 | run only, one process per test | 0.41 s | — |
@@ -100,7 +100,7 @@ fork costs about 3.8 ms, which is the same order as the test bodies themselves.
 ### 2.3 Under the host compiler
 
 ```bash
-scripts/rattle-test.sh            # 112 passed
+scripts/rattle-test.sh            # 114 passed
 ```
 
 The mirror exists to isolate the port's design from the compiler: when a test

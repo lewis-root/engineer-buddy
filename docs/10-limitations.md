@@ -27,7 +27,7 @@ What remains true and must not be blurred:
   compatibility.md` lists them.
 - **The crate's own `#[test]` functions have not run under Rattle's harness.**
   The bootstrap compiler has no test runner (no `test-list` step, no `build`
-  step), so the 112 tests run under the host-rustc mirror. They are a real
+  step), so the 114 tests run under the host-rustc mirror. They are a real
   check of the code and of the Rattle-flavoured source, but not of Rattle's
   runtime.
 - **The native column of the benchmark is the baseline generator.** It is 4x to
@@ -188,9 +188,9 @@ reference pass reads every file twice and buys a hint, not a truth.
    compiles the crate, two function-pointer casts were the only errors.
 2. ~~Build stage 2 and 3 and recompile the crate~~ — done: stages 2, 3 and 4
    are built, the native column is an optimizing build, and stages 2–4 emit
-   byte-identical code for this crate. What is left is running the crate's 112
+   byte-identical code for this crate. What is left is running the crate's
    tests under Rattle's own harness (`test-list` + a driver)~~ — done:
-   `scripts/rattle-test.sh` runs all 112 as Rattle's own machine code, one
+   `scripts/rattle-test.sh` runs all 114 as Rattle's own machine code, one
    process per test, and they pass. The `rustc` mirror agrees where `cargo` is
    available.
 3. ~~Write contracts and proofs so the crate can have a verdict~~ — the six
@@ -222,9 +222,10 @@ Better, on the evidence available:
 
 Not better, on the evidence available:
 
-- **Coverage.** 13 tools against ~78; 12 slash commands against 38.
+- **Coverage.** 13 tools and one alias against ~78; 11 slash commands plus
+  `!cmd` and `#note` against 38.
 - **Reach.** No TLS means the default gateways do not work.
-- **Maturity.** The original has 1,659 tests behind it. The port has 112, run
+- **Maturity.** The original has 1,659 tests behind it. The port has 114, run
   under the host compiler only, plus the two cross-implementation suites.
 - **Speed, with one caveat that used to be fatal.** Built by stage 2 or later,
   the native binary is 2–5x faster than Node on the parsing and policy paths

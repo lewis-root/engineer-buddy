@@ -106,8 +106,9 @@ A ratio below 1 means the port is faster than the original. With the stage-2+
 compiler every row is at or below 1, the worst being `file write+read` at 0.93
 and `shell spawn` at 1.00, both I/O-bound and both within noise. The port is
 faster at startup by two orders of magnitude, faster at compute by 2x to 5x,
-and smaller in memory by 35x. It is also 13 tools against 78 and 12 slash
-commands against 38, which no benchmark table will tell you.
+and smaller in memory by 35x. It is also 13 tools and one alias against 78, and
+11 slash commands plus `!cmd` and `#note` against 38, which no benchmark table
+will tell you.
 
 ## End-to-end coding tasks (live model)
 

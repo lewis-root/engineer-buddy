@@ -56,6 +56,43 @@ pub fn find_tool(name: &str) -> Option<ToolSpec> {
     catalog().into_iter().find(|t| t.name == name)
 }
 
+/// What the policy gate treats a category as, for the registry below.
+pub fn risk_label(category: &Category) -> &'static str {
+    match category {
+        Category::Read | Category::Plan => "low",
+        Category::Write => "medium",
+        Category::Shell | Category::Network => "high",
+    }
+}
+
+/// One registry entry per tool, in the shape `buddy capabilities` prints.
+///
+/// This is metadata about what the binary can do, not a permission: the gate
+/// still decides each call, and `risk` is the label the gate's own table gives
+/// the category.
+pub fn capabilities() -> Vec<Json> {
+    catalog()
+        .iter()
+        .map(|t| {
+            Json::Obj(vec![
+                ("id".to_string(), Json::Str(format!("tool.{}", t.name))),
+                ("name".to_string(), Json::Str(t.name.to_string())),
+                ("kind".to_string(), Json::Str("tool".to_string())),
+                ("description".to_string(), Json::Str(t.description.to_string())),
+                ("arguments".to_string(), Json::Str(t.args.to_string())),
+                ("risk".to_string(), Json::Str(risk_label(&t.category).to_string())),
+                (
+                    "maxCallsPerTurn".to_string(),
+                    match t.max_calls {
+                        Some(n) => Json::Num(n as f64),
+                        None => Json::Null,
+                    },
+                ),
+            ])
+        })
+        .collect()
+}
+
 /// The tool menu rendered for the system prompt.
 pub fn describe_tools(specs: &[ToolSpec]) -> String {
     specs
@@ -606,6 +643,25 @@ mod tests {
             max_search_hits: 20,
             max_list_entries: 50,
         }
+    }
+
+    #[test]
+    fn every_tool_has_a_registry_entry() {
+        let entries = capabilities();
+        assert_eq!(entries.len(), catalog().len());
+        let mut ids: Vec<String> = Vec::new();
+        for entry in &entries {
+            let id = entry.str_or("id", "");
+            assert!(id.starts_with("tool."), "bad id {}", id);
+            assert!(!entry.str_or("description", "").is_empty());
+            let risk = entry.str_or("risk", "");
+            assert!(["low", "medium", "high"].contains(&risk.as_str()), "bad risk {}", risk);
+            ids.push(id);
+        }
+        let before = ids.len();
+        ids.sort_unstable_by(|a, b| a.cmp(b));
+        ids.dedup();
+        assert_eq!(ids.len(), before);
     }
 
     #[test]

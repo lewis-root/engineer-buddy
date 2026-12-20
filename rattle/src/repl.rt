@@ -86,8 +86,11 @@ pub fn parse_slash(input: &str) -> Option<Slash> {
     })
 }
 
-pub fn help_text() -> String {
-    let rows = [
+/// Every slash command the REPL answers, as `(command, description)`. The
+/// help text and `buddy capabilities` both read this table, so a command added
+/// in one place appears in both.
+pub fn slash_catalog() -> Vec<(&'static str, &'static str)> {
+    vec![
         ("/help", "this list"),
         ("/version", "print the version"),
         ("/tools", "the tool catalog"),
@@ -101,7 +104,11 @@ pub fn help_text() -> String {
         ("!cmd", "run your own shell command"),
         ("#note", "append a note to project memory (MEMORY.md)"),
         ("/memory", "show project memory"),
-    ];
+    ]
+}
+
+pub fn help_text() -> String {
+    let rows = slash_catalog();
     let mut out = String::new();
     out.push_str(BOLD);
     out.push_str("Commands");
@@ -354,6 +361,17 @@ mod tests {
         assert_eq!(parse_slash("/nope"), Some(Slash::Unknown("nope".to_string())));
         assert_eq!(parse_slash("not a command"), None);
         assert_eq!(parse_slash("/"), Some(Slash::Unknown("".to_string())));
+    }
+
+    #[test]
+    fn the_catalog_and_the_help_agree() {
+        let catalog = slash_catalog();
+        assert_eq!(catalog.len(), 13);
+        assert_eq!(catalog[0].0, "/help");
+        let text = help_text();
+        for (command, _) in catalog {
+            assert!(text.contains(command), "help omits {}", command);
+        }
     }
 
     #[test]

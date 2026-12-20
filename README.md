@@ -33,7 +33,8 @@ On an idle host the Rattle build is 2-5x faster than Node on parsing, policy,
 globbing and diffing, within 1.1-1.45x of `rustc -O` on the same sources, 179x
 faster to start (0.86 ms against 155 ms) and 35x smaller in memory (2.2 MB
 against 76 MB); it compiles from source in 1.92 s cold, 0.27 s warm. It is also
-13 tools against 78 and 12 slash commands against 38. Eighteen of the crate's
+13 tools and one alias against 78, and 11 slash commands plus `!cmd` and
+`#note` against 38. Eighteen of the crate's
 twenty-three modules carry theorems the prover checked — `text`, `json`, `diff`,
 `protocol`, `config`, `brain`, `policy`, `tokens`, `paths`, `approval`, `tools`,
 `agent`, `plan`, `harness`, `shell`, `signals`, `http`, `os` — and eleven
@@ -75,6 +76,7 @@ scripts/rattle-prove.sh      # contracts for the libraries, then the crate's the
 # 4. Talk to a plain-HTTP model.
 cp buddy.config.json .
 build/native/buddy doctor
+build/native/buddy capabilities      # the tool, command and skill registry as JSON
 build/native/buddy -p "read rattle/src/json.rt and explain the parser"
 ```
 
@@ -84,7 +86,7 @@ sources also build and test under the host Rust compiler, which is what the
 mirror column of the benchmarks measures:
 
 ```bash
-scripts/rattle-test.sh                # 112 passed; 0 failed
+scripts/rattle-test.sh                # 114 passed; 0 failed
 scripts/rustc-check.sh --release     # -> build/buddy-rustc
 ```
 
@@ -138,7 +140,7 @@ do and do not say.
 │   ├── specs/Lib.antt   the contract vocabulary (empty: the claims need none yet)
 │   └── proofs/Lib.antt  the default tactic
 ├── bench/               microbenchmarks for both, and the comparison report
-├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 112
+├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 114
 │                        tests), rattle-prove.sh (the prover), rustc-check.sh (the mirror)
 ├── build.sh             the stage-2 path: `rattle build`
 └── docs/                ten documents, including the two honest ones

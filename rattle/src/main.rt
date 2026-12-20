@@ -50,6 +50,7 @@ fn usage() -> String {
     out.push_str("  buddy -p \"task\"          one-shot autonomous task\n");
     out.push_str("  buddy ask \"prompt\"       one-off question, no tools\n");
     out.push_str("  buddy tools              list the tool catalog\n");
+    out.push_str("  buddy capabilities       the tool, command and skill registry as JSON\n");
     out.push_str("  buddy doctor             gateway configuration and a local probe\n");
     out.push_str("  buddy policy \"cmd\"       ask the shell policy for a verdict: allow or deny\n");
     out.push_str("  buddy init               scaffold .buddy/harness/ (runs automatically)\n");
@@ -99,13 +100,12 @@ fn main() {
                 println!("  {:<12} {}", spec.name, spec.description);
             }
         }
+        Some("capabilities") => capabilities(&root),
         Some("doctor") => doctor(&config),
         // `init` exists so a script can scaffold without starting a session;
-        // the same call already runs at startup for every other command.
+        // startup already made the same call for every other command, so this
+        // arm only has to report what is there.
         Some("init") => {
-            crate::signals::install();
-
-    let created = crate::harness::ensure(&root);
             if created.is_empty() {
                 println!("harness already present in {}/{}/", root, crate::harness::HARNESS_DIR);
             } else {
@@ -204,6 +204,50 @@ fn one_shot(config: &Config, root: &str, task: &str) {
     let result = agent::run(&mut router, &dispatcher, &context, task, &agent_config(config));
     print!("{}", repl::render_result(&result));
     std::process::exit(if result.finished { 0 } else { 1 });
+}
+
+/// What this binary can do, as JSON: every tool, every slash command and every
+/// skill in the harness. The original's `capabilities` reports a curated
+/// catalogue of its own modules; this reports the port's live registry, which is
+/// the same question asked of the binary that is actually running.
+///
+/// `risk` is the label the policy gate uses for that tool's category, so a
+/// caller can see which entries the gate will stop and ask about. It is not a
+/// grant: the gate decides every call, here as in the loop.
+fn capabilities(root: &str) {
+    let mut entries: Vec<json::Json> = crate::tools::capabilities();
+    for (command, description) in crate::repl::slash_catalog() {
+        entries.push(json::Json::Obj(vec![
+            ("id".to_string(), json::Json::Str(format!("command.{}", command))),
+            ("name".to_string(), json::Json::Str(command.to_string())),
+            ("kind".to_string(), json::Json::Str("command".to_string())),
+            ("description".to_string(), json::Json::Str(description.to_string())),
+            ("risk".to_string(), json::Json::Str("low".to_string())),
+        ]));
+    }
+    for skill in crate::harness::load(root).skills {
+        entries.push(json::Json::Obj(vec![
+            ("id".to_string(), json::Json::Str(format!("skill.{}", skill.name))),
+            ("name".to_string(), json::Json::Str(skill.name)),
+            ("kind".to_string(), json::Json::Str("skill".to_string())),
+            ("description".to_string(), json::Json::Str(skill.description)),
+            ("risk".to_string(), json::Json::Str("low".to_string())),
+        ]));
+    }
+    let document = json::Json::Obj(vec![
+        ("schemaVersion".to_string(), json::Json::Num(1.0)),
+        ("implementation".to_string(), json::Json::Str("rattle".to_string())),
+        ("version".to_string(), json::Json::Str(repl::VERSION.to_string())),
+        (
+            "notice".to_string(),
+            json::Json::Str(
+                "Metadata only: availability and authorization are decided at call time by the policy gate."
+                    .to_string(),
+            ),
+        ),
+        ("capabilities".to_string(), json::Json::Arr(entries)),
+    ]);
+    println!("{}", document.to_string());
 }
 
 fn doctor(config: &Config) {
