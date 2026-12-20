@@ -132,11 +132,12 @@ implement, and fails if one of them is missing or exits non-zero.
 | `mcp`, `cloud`, `containers`, `db`, `notebook`, `vision`, `voice` | Not ported | external services |
 | 30 toolchain tools | Not ported | external binaries |
 
-Ported: 13 of ~78 declared names — the core twelve the original lists in
+Ported: 14 of ~78 declared names — the twelve the original lists in
 `CORE_TOOLS` (`fs_read`, `fs_write`, `fs_edit`, `fs_replace`, `fs_append`,
-`fs_list`, `fs_search`, `glob`, `bash`, `test`, `todo`, `say`, plus
-`multi_edit`) and `skill`. The rest are integrations, and each row says why it
-is absent.
+`fs_list`, `fs_search`, `glob`, `bash`, `test`, `todo`, `say`), plus
+`multi_edit` and `skill`. `build/native/buddy capabilities` prints exactly this
+set, so the count can be checked against the binary rather than against this
+table. The rest are integrations, and each row says why it is absent.
 
 ## 5b. Context the model sees
 

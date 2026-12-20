@@ -254,10 +254,11 @@ error: this step's executable has no verdict, so it needs `--unproved`
 ```
 
 A verdict is what the `theorem` step writes for a crate that has contracts and
-proofs. The crate now has both, module by module — twelve modules pass `--only`
-and eight functions carry a proved `#[never_panics]` (see `06-verification.md`) —
-but no verdict covers the *executable*, because `os.rt` is an `extern "C"`
-boundary that no theorem reaches. So:
+proofs. The crate now has both, module by module — eighteen of twenty-three
+modules pass `--only` and eleven functions carry a proved `#[never_panics]` (see
+`06-verification.md`) — but no verdict covers the *executable*, because the five
+modules that do not pass all reach `spawn::spawn_capture`, whose raw-pointer
+statement is still an open proof. So:
 
 - **no theorem in this repository covers the binary**, and the toolchain itself
   is the authority on that, not this document. The per-module results are
