@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { spawnSync, spawn } from 'node:child_process';
 import {
@@ -40,7 +41,7 @@ import { SLASH_COMMANDS, SLASH_DESCRIPTIONS } from '../src/terminal/repl.js';
 import { projectEvent } from '../src/eventslog.js';
 import { BuddyError } from '../src/util.js';
 
-const REPO = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(REPO, 'src', 'index.js');
 
 function tmp() {

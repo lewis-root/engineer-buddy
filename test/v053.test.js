@@ -30,6 +30,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
   aggregateEvents, sanitizeLabel, parseTelemetryConfig, validateEndpoint,
@@ -40,7 +41,7 @@ import {
 import { appendEvent, projectEvent } from '../src/eventslog.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'v053-'));
-const INDEX = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'index.js');
+const INDEX = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
 const CANARY = 'sk-TELEMETRY53-token-canary-4d2e91';
 const buddy = (args, cwd, env = {}) =>
   spawnSync('node', [INDEX, ...args], { cwd, encoding: 'utf8', timeout: 60000, env: { ...process.env, NO_COLOR: '1', ...env } });

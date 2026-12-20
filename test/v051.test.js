@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import {
@@ -32,7 +33,7 @@ import {
 import { RateLimiter } from '../src/mcphttp.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'v051-'));
-const ENTRY = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'index.js');
+const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
 const ENV_TOKEN = 'BUDDY_TEST_HOOK_TOKEN';
 
 const mkChannel = (root, name = 'alerts', envName = ENV_TOKEN, extra = {}) =>

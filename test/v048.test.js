@@ -18,6 +18,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import {
   RateLimiter, expandEnvVars, buildTlsOptions, validateRemoteSpec, maskAuth,
@@ -25,7 +26,7 @@ import {
 } from '../src/mcphttp.js';
 import { McpClient, loadMcpConfig, connectMcpServers, buildMcpTools, describeMcpServers } from '../src/tools/mcp.js';
 
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = 'sk-fake-48-LEAKME-9f2'; // the planted fake credential for every leak probe
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'v048-'));
 
