@@ -17,8 +17,8 @@ anything; it is the state of the tree, not a plan.
 ## Commands
 
 ```bash
-scripts/rustc-check.sh --test        # 112 tests (mirror, rustc)
-scripts/rattle-test.sh               # 112 tests (native Rattle build)
+scripts/rustc-check.sh --test        # 114 tests (mirror, rustc)
+scripts/rattle-test.sh               # 114 tests (native Rattle build)
 scripts/rattle-native.sh             # -> build/native/buddy
 scripts/rattle-prove.sh --full       # contracts + theorem per module + whole crate
 scripts/rustc-check.sh --release     # -> build/buddy-rustc
@@ -33,9 +33,11 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
 - The Rattle compiler builds this crate natively (`build/native/buddy`), and the
   numbers in `docs/08a-microbench.md` come from that binary; the rustc mirror is
   the second column. Keep saying which binary a number came from.
-- Twelve modules are proved (`--only`): text, json, diff, protocol, config,
-  brain, policy, tokens, paths, approval, tools, agent. The whole-crate verdict
-  stops at six foreign functions in `os.rt`; nothing else blocks it.
+- Eighteen of twenty-three modules are proved (`--only`): text, json, diff,
+  protocol, config, brain, policy, tokens, paths, approval, tools, agent, plan,
+  harness, shell, signals, http, os. The five that are not — repomap, bench,
+  spawn, repl, main — all reach `spawn::spawn_capture`. No foreign function
+  blocks a verdict any more.
 - `spawn.rt` and `signals.rt` are the FFI/pointer-cast modules and stay outside
   the proofs. `approval.rt` is not one any more: the approver is a
   `Dispatcher` field, not a static hook.
@@ -58,6 +60,16 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
 - A loop invariant is `λ state. <proposition>`, one field per loop, named after
   the loop's label (`for piece in ..` is `loop-piece`), in
   `proofs/Invariants.antt` under `mod invariants ⦃this_target : ThisTarget⦄`.
+- A `from` line stands at the top of its file (or of its `mod` block), above
+  every declaration. An import added beside the definitions it serves is refused,
+  and a goal that is otherwise answerable stays listed as unanswered until the
+  import moves up.
+- A statement's by-hand proof needs a file of its own under `proofs/`:
+  `mod <FileName> {𝓁} ⦃this_target : ThisTarget⦄ where`, then
+  `mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ where` with the
+  statement's `(e : Entry needs.<name>-subject) → needs.<name>-goal e`. `Lib.antt`
+  counts it only if it says `pub mod <FileName>` and
+  `pub from Rattle.buddy.crate.proofs.<FileName> use <name>`.
 - An `abbrev` takes its parameters from its type, not from a binder list:
   `abbrev pub Foo : List ℕ → Type 0`, then `Foo text = ...`. A `(x : A)` binder
   after the name is read as a Σ binder and rejected.
@@ -121,16 +133,17 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   `kill` and `signal` `safe` and the other four `requires { ⊤ }`, which took the
   whole-crate report from "6 foreign functions block a verdict" to "0".
 - The one function still withholding a verdict is `spawn::spawn_capture`: eight
-  goals, seven loop invariants (`⊤`, given in `proofs/Invariants.antt`) and
-  `address_of-status-requires` for `waitpid(pid, &mut status, 0)`. No answer
-  shape is accepted for the loop goals, and the by-hand statement cannot be
-  written at all because the `Entry` its type needs is not exported by any
-  module antt can reach. `docs/10-limitations.md` §2a.3 has both. Everything
-  else proves: 18 of 23 modules, and the 5 that do not all fail through this
-  function.
+  goals. Seven are answered at the end of `proofs/Lib.antt` with
+  `f known = grind_qf` over the `-goal` type the compiler names, and the eighth
+  (`address_of-status-requires`, `waitpid(pid, &mut status, 0)`) is the by-hand
+  statement `spawn-spawn_capture-address_of-status`. Its type is writable —
+  `RattleTyping.Entry` exports `Entry`, in a file whose module binds `{𝓁}`, with
+  `⦃B : HasBuiltins⦄` and the two hidden instances the subject names — and what
+  is left is the body's `addressing` step. `docs/10-limitations.md` §2a.3 has
+  the recipe and the printed goal.
 - `scripts/rattle-prove.sh` runs `theorem` for every module of `main.rt`, so the
   summary leaves none unattempted. `docs/06-verification.md` §5.1 has the
   results, including the overflow the prover found in `tokens::estimate_tokens`.
-- `scripts/rattle-test.sh` runs the 112 tests as Rattle's own machine code, one
+- `scripts/rattle-test.sh` runs the 114 tests as Rattle's own machine code, one
   process per test; `scripts/rustc-check.sh --test` is the mirror and needs
   `cargo`, which this container does not always have.
