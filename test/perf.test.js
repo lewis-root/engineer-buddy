@@ -99,7 +99,7 @@ main();
     return;
   }
   assert.match(out, /hotLoop|loop|main/);
-  assert.match(out, /\.buddy\/perf\//);
+  assert.match(out.replace(/\\/g, '/'), /\.buddy\/perf\//);
   const kept = fs.readdirSync(path.join(root, '.buddy', 'perf'));
   assert.ok(kept.some((f) => f.includes('isolate-')), 'the V8 log is kept, not left in the repo root');
   assert.equal(fs.readdirSync(root).filter((f) => f.startsWith('isolate-')).length, 0, 'no isolate log litter in the repo root');

@@ -66,7 +66,7 @@ function normalizeRel(p) {
 
 /** True when a repo-relative path is safe to snapshot/restore. */
 function safeRel(rel) {
-  return Boolean(rel) && !rel.startsWith('/') && !rel.split('/').includes('..') && rel !== '.buddy' && !rel.startsWith('.buddy/');
+  return Boolean(rel) && !path.isAbsolute(rel) && !rel.split('/').includes('..') && rel !== '.buddy' && !rel.startsWith('.buddy/');
 }
 
 /**

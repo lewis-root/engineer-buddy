@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { charWidth, strWidth, wrapContent, applyKey, filterCommands, buildFrame, layoutFrame, createInputBox, normalizePaste } from '../src/terminal/inputbox.js';
 
 test('charWidth: CJK ideographs are double width', () => {
@@ -256,7 +257,7 @@ test('layoutFrame: reports the caret cell inside the input box', () => {
 });
 
 test('layoutFrame: the reported caret cell is the painted inverse block (color on)', () => {
-  execFileSync(process.execPath, [new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url).pathname, 'cell'], {
+  execFileSync(process.execPath, [fileURLToPath(new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url)), 'cell'], {
     stdio: 'inherit',
     env: { ...process.env, NO_COLOR: '', FORCE_COLOR: '1' },
   });

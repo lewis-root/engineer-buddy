@@ -32,7 +32,10 @@ export function createSdkFileScope({ root, workerMode, paths, grants }) {
   if (!fs.statSync(workspace).isDirectory()) throw new TypeError('workspace must be a directory');
   const allowed = new Set(names);
   function normalize(value) {
-    if (typeof value !== 'string' || /[\\\x00-\x1f\x7f-\x9f]/.test(value) || value.split('/').some(part => part === '.' || part === '..')) return null;
+    // A native absolute path on Windows carries backslashes; convert it to a
+    // relative POSIX name before the separator check. relativeName() still
+    // refuses backslashes in anything that arrives relative.
+    if (typeof value !== 'string' || /[\x00-\x1f\x7f-\x9f]/.test(value) || value.split('/').some(part => part === '.' || part === '..')) return null;
     if (path.isAbsolute(value)) {
       const base = workerMode === 'sdk-isolated' ? '/workspace' : workspace;
       const relative = path.relative(base,value);

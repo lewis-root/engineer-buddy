@@ -19,6 +19,8 @@ function gitRepo({ conflict = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-gw-'));
   sh('git init -q -b main', root);
   sh('git config user.name t && git config user.email t@t', root);
+  // Windows runners default to autocrlf=true; these tests assert exact bytes.
+  sh('git config core.autocrlf false && git config core.eol lf', root);
   fs.writeFileSync(path.join(root, 'app.js'), 'export const v = 1;\n');
   sh('git add -A && git commit -qm "first"', root);
   if (conflict) {

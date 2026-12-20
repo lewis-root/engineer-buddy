@@ -129,6 +129,12 @@ export function detectMacSandbox({ run, platform = process.platform } = {}) {
 }
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/** bwrapPrefix and macSandboxProfile emit POSIX artifacts (a Linux command
+ *  line, a macOS SBPL profile), so their paths must be POSIX-shaped even when
+ *  the module is loaded on Windows — path.resolve would emit C:\\... there. */
+const posixResolve = (p) => path.posix.resolve(String(p).replace(/\\/g, '/'));
+const posixJoin = (...parts) => path.posix.join(...parts.map((x) => String(x).replace(/\\/g, '/')));
 const sbplQuote = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 /** Build a bubblewrap command prefix. The host is mounted read-only; the
@@ -141,21 +147,21 @@ export function bwrapPrefix({ root, cwd = root, home, roots = [], mode = 'worksp
   const readOnly = mode === 'workspace-read';
   for (const r of [{ path: root, mode: readOnly ? 'ro' : 'rw' }, ...roots]) {
     if (!r?.path) continue;
-    const abs = path.resolve(String(r.path));
+    const abs = posixResolve(r.path);
     if (seen.has(abs)) continue;
     seen.add(abs);
     const bindMode = readOnly ? 'ro' : r.mode;
     binds.push(`${bindMode === 'ro' ? '--ro-bind' : '--bind'} ${shQuote(abs)} ${shQuote(abs)}`);
   }
   if (home) {
-    const absHome = path.resolve(home);
+    const absHome = posixResolve(home);
     if (!seen.has(absHome)) binds.push(`--bind ${shQuote(absHome)} ${shQuote(absHome)}`);
   }
   return [
     'bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup --new-session --cap-drop ALL',
     '--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /home --tmpfs /root --tmpfs /run/user',
     ...binds,
-    `--chdir ${shQuote(path.resolve(cwd || root))}`,
+    `--chdir ${shQuote(posixResolve(cwd || root))}`,
     '--',
   ].join(' ');
 }
@@ -169,22 +175,22 @@ export function macSandboxProfile({ root, home, roots = [], mode = 'workspace-wr
   if (!readOnly) writePaths.unshift(root);
   for (const r of roots) {
     if (!r?.path) continue;
-    const abs = path.resolve(String(r.path));
+    const abs = posixResolve(r.path);
     if (!readOnly && r.mode !== 'ro') writePaths.push(abs);
   }
-  const outsideWorkspace = (p) => root && !path.resolve(root).startsWith(`${path.resolve(p)}${path.sep}`) && path.resolve(root) !== path.resolve(p);
+  const outsideWorkspace = (p) => root && !posixResolve(root).startsWith(`${posixResolve(p)}/`) && posixResolve(root) !== posixResolve(p);
   const secretDirs = ['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config/gcloud']
-    .map((p) => path.join(hostHome, p))
+    .map((p) => posixJoin(hostHome, p))
     .filter(outsideWorkspace);
   const secretFiles = ['.netrc', '.git-credentials']
-    .map((p) => path.join(hostHome, p))
+    .map((p) => posixJoin(hostHome, p))
     .filter(outsideWorkspace);
   return [
     '(version 1)',
     '(allow default)',
     '(deny network*)',
     '(deny file-write*)',
-    ...writePaths.map((p) => `(allow file-write* (subpath ${sbplQuote(path.resolve(p))}))`),
+    ...writePaths.map((p) => `(allow file-write* (subpath ${sbplQuote(posixResolve(p))}))`),
     ...secretDirs.map((p) => `(deny file-read* (subpath ${sbplQuote(p)}))`),
     ...secretFiles.map((p) => `(deny file-read* (literal ${sbplQuote(p)}))`),
   ].join('\n');

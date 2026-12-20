@@ -260,7 +260,7 @@ export function parsePluginSource(src, { exists = (p) => fs.existsSync(p), packs
     }
     return { kind: 'repo', url: s, name };
   }
-  if (s.startsWith('.') || s.startsWith('/') || s.startsWith('~')) {
+  if (s.startsWith('.') || s.startsWith('/') || s.startsWith('~') || path.isAbsolute(s)) {
     const p = s.startsWith('~') ? path.join(os.homedir(), s.slice(1)) : path.resolve(s);
     if (!exists(p)) return { kind: 'error', error: `path not found: ${truncate(p, 120)}` };
     return { kind: 'path', path: p, name: sanitizePluginName(path.basename(p)), isGit: exists(path.join(p, '.git')) };

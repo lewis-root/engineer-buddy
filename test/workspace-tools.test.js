@@ -53,7 +53,8 @@ test('workspace_add: rw mount allows writes and bash cwd addresses the alias', a
   assert.equal(fs.readFileSync(path.join(other, 'generated.txt'), 'utf8'), 'ok');
 
   const r = await tools.bash.run({ command: 'pwd', cwd: 'other' });
-  assert.match(r, new RegExp(other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  const realOther = fs.realpathSync(other).replace(/\\/g, '/').toLowerCase();
+  assert.ok(r.replace(/\\/g, '/').toLowerCase().includes(realOther), `bash cwd should be the mount (got ${r})`);
   const bad = await tools.bash.run({ command: 'pwd', cwd: '../outside' });
   assert.match(bad, /unsafe path/);
 });

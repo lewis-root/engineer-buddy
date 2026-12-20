@@ -15,7 +15,12 @@ import { runDoctorChecks, renderDoctorChecks } from '../src/doctor.js';
 const REPL_SRC = await readFile(new URL('../src/terminal/repl.js', import.meta.url), 'utf8');
 
 function sh(cmd, cwd) {
-  return execFileSync('/bin/sh', ['-c', cmd], { cwd, encoding: 'utf8', timeout: 20000 });
+  const win = process.platform === 'win32';
+  return execFileSync(
+    win ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh',
+    win ? ['/d', '/s', '/c', cmd] : ['-c', cmd],
+    { cwd, encoding: 'utf8', timeout: 20000 },
+  );
 }
 
 function tmp() {

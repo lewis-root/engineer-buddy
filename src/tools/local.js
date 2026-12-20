@@ -418,7 +418,7 @@ export class LocalScope {
    *  secrets and policy-denied files stay protected inside extra roots). */
   _guard(rel) {
     const p = String(rel || '');
-    if (!p || p.startsWith('/') || p.includes('..')) throw new BuddyError(`unsafe path "${p}" — paths must be workspace-relative (no leading /, no ..). For a repo outside this workspace: call workspace_add (read-only for a review), use --add-dir <abs-path> (or /add-dir in the REPL), or add it to .buddy/settings.json permissions.additionalDirectories, then address it as "<alias>/relative/path"`, { code: 'UNSAFE_PATH' });
+    if (!p || path.isAbsolute(p) || p.includes('..')) throw new BuddyError(`unsafe path "${p}" — paths must be workspace-relative (no leading /, no ..). For a repo outside this workspace: call workspace_add (read-only for a review), use --add-dir <abs-path> (or /add-dir in the REPL), or add it to .buddy/settings.json permissions.additionalDirectories, then address it as "<alias>/relative/path"`, { code: 'UNSAFE_PATH' });
     const { rest } = this._rootFor(p);
     if (isSecretPath(rest) || isSecretPath(p)) throw new BuddyError(`refusing to touch likely secrets: ${p}`, { code: 'SECRET_PATH' });
     if (isAgentDeniedPath(rest) || isAgentDeniedPath(p)) throw new BuddyError(`path is protected by policy: ${p}`, { code: 'DENIED_PATH' });

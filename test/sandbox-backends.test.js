@@ -70,6 +70,7 @@ test('bwrap live: workspace writable, host write blocked, network off, HOME hidd
     cwd: root,
     encoding: 'utf8',
     timeout: 20000,
+    shell: true, // the prefix is a command line, not an executable path
     env: { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8' },
   });
   assert.equal(r.status, 0, r.stderr || r.stdout);

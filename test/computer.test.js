@@ -34,7 +34,7 @@ test('computer tool: without a display every action degrades honestly', async ()
   delete process.env.DISPLAY;
   delete process.env.WAYLAND_DISPLAY;
   try {
-    const t = buildComputerTool({ scope: null });
+    const t = buildComputerTool({ scope: null, display: () => false });
     for (const a of [{ action: 'screenshot', path: 's.png' }, { action: 'click', x: 1, y: 2 }, { action: 'type', text: 'x' }, { action: 'key', keys: 'ctrl+s' }]) {
       const r = await t.run(a);
       assert.match(r, /no display server/);

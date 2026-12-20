@@ -28,6 +28,9 @@ function fixture() {
   SH(root, 'git', ['init', '-b', 'main']);
   SH(root, 'git', ['config', 'user.email', 't@t.dev']);
   SH(root, 'git', ['config', 'user.name', 'T']);
+  // Windows runners default to autocrlf=true; these tests assert exact bytes.
+  SH(root, 'git', ['config', 'core.autocrlf', 'false']);
+  SH(root, 'git', ['config', 'core.eol', 'lf']);
   fs.writeFileSync(path.join(root, 'README.md'), '# fixture\n');
   SH(root, 'git', ['add', '-A']);
   SH(root, 'git', ['commit', '-m', 'seed']);

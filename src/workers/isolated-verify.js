@@ -8,6 +8,13 @@ import { isAgentDeniedPath } from '../harness/scaffold.js';
 
 const MAX_FILES = 20000, MAX_FILE = 20 * 1024 * 1024, MAX_TOTAL = 256 * 1024 * 1024;
 
+/** Git reports --show-toplevel with POSIX separators; realpath uses native
+ *  ones. Compare normalized so the root check holds on every platform. */
+const samePath = (a, b) => {
+  const norm = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  return norm(a) === norm(b);
+};
+
 // Probe before invoking a worker; the real check repeats all namespace setup.
 export function probeOfflineVerification() {
   if (process.platform !== 'linux') return { ok: false, reason: 'offline verification requires Linux' };
@@ -21,7 +28,7 @@ export function probeOfflineVerification() {
 export function copyVerificationSnapshot(root, dest) {
   const top = fs.realpathSync(root);
   const gitTop = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: top, encoding: 'utf8', timeout: 15000 }).trim();
-  if (fs.realpathSync(gitTop) !== top) throw new Error('verification requires the Git repository root');
+  if (!samePath(gitTop, top)) throw new Error('verification requires the Git repository root');
   const names = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: top, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
   const unique = [...new Set(names)]; if (unique.length > MAX_FILES) throw new Error('verification snapshot has too many files');
   let total = 0, copied = 0;
