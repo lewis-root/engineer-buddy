@@ -11,12 +11,20 @@ pub mod Lemmas
 
 from Prim.Native.Nat use ℕ
 from native.List use get_elem?
-from std.List use List
+from std.List use List, [], ◌∷◌
 from std.Option use some
+from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
 abbrev pub All : {A : Type 0} → List A → (A → Type 0) → Type 0
 All {A} all Holds = (index : ℕ) (item : A) → get_elem? all index ≡ some item → Holds item
+
+-- A path segment that cannot climb: not empty, not `.`, not `..`. `paths.rt`
+-- keeps only these, which is what makes the joined path stay under its root.
+-- The three are the UTF-8 bytes of the two spellings, since a `&str`'s model
+-- is its code points.
+abbrev pub IsName : List ℕ → Type 0
+IsName text = (text ≢ []) × (text ≢ [ 46 ]) × (text ≢ [ 46, 46 ])
 
 -- The policy verdict. A contract that has to say "this is a deny" names a
 -- constructor, so the three are a data type here and `impl Model for Verdict`

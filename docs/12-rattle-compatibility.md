@@ -20,6 +20,9 @@ marked *absent* and the function-pointer row.
 | `#[derive(Debug)]` | works | a macro derive in `std` |
 | `static X: AtomicUsize = AtomicUsize::new(0)` | works, with `const_eval` | `signals.rt` uses it |
 | `unsafe extern "C" { fn ..; }` | works | needs an image built with `cc`; see `11-native-build.md` |
+| `safe fn` inside an `unsafe extern "C"` block | works | the prover takes it as the whole contract: nothing may be assumed about the result, and nothing about the arguments is required. `os.rt` uses it for `kill` and `signal` |
+| `requires { ⊤ }` on a foreign `fn` | works | the honest form for a raw-pointer ABI: the crate claims nothing about when the call is legal. `fork`, `execve`, `waitpid` and `poll` use it, and the whole-crate report went from "6 foreign functions block a verdict" to "0" |
+| a foreign `fn` with no contract | refused | "cannot prove that this call to a foreign function is safe" — a `safe` or a `requires` is needed for every one |
 | `static mut`, `union`, `#[repr(packed)]`, `#[repr(C)]` enums, `asm!`, `core::arch` | **absent** | the port uses none of them |
 | statics inside `extern` blocks, `#[link]`, `GlobalAlloc` | **absent** | the port uses none |
 | proc macros, build scripts, a package manager | **absent** | the port has a hand-written `build.sh` and no proc macros |

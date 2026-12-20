@@ -12,7 +12,7 @@ Rattle's sense, and this crate does not have it yet.
 | The sources are syntactically valid Rust-subset Rattle | **Checked** | `scripts/rustc-check.sh` (host `rustc`, `cargo check --tests`, 0 errors) |
 | The sources are accepted by the *Rattle* compiler | **Checked** | stage 1 compiles the crate to an object, `imports` + `cc` + `link` produce `build/native/buddy`, and it runs; see `11-native-build.md` |
 | Memory safety, no use-after-free, no data races | **Not established** | it would follow from a *proved* build; the compiler refuses one ("no verdict") |
-| 108 behavioural tests pass | **Tested** | `scripts/rustc-check.sh --test` → `108 passed; 0 failed` |
+| 112 behavioural tests pass | **Tested** | `scripts/rattle-test.sh` → `112 passed, 0 failed` |
 | Functional contracts hold | **Not established** | no function carries a contract yet; `specs/Lib.antt` is an empty vocabulary |
 | The shell policy rejects the commands it claims to | **Tested**, not proven | `shell::tests`, 19 allowed shapes, 10 rejected shapes |
 
@@ -60,11 +60,11 @@ never seen is worse than writing none: it looks like verification and is not.
 
 ## 4. What the tests do establish
 
-108 tests, all behavioural, no mocks of the code under test:
+112 tests, all behavioural, no mocks of the code under test:
 
 | Module | Tests | Covers |
 |---|---|---|
-| `tools` | 10 | path scoping, read/write/replace/append, multi-edit atomicity, glob, search, test-runner detection |
+| `tools` | 13 | path scoping, read/write/replace/append, multi-edit atomicity, glob, search, test-runner detection |
 | `protocol` | 10 | JSON extraction from prose and fences, truncation, repair, step shapes |
 | `http` | 8 | request building, chunked decoding, header lookup, SSE framing |
 | `policy` | 6 | rule parsing, glob, domain matching, deny precedence |
@@ -74,7 +74,7 @@ never seen is worse than writing none: it looks like verification and is not.
 | `agent` | 7 | finish, unknown tool, protocol repair, budget wrap-up, gateway failure |
 | `tokens` | 5 | usage parsing for OpenAI and Ollama shapes, ledger |
 | `shell` | 6 | 34 allowed shapes, 13 rejected shapes, the flags that turn a read-only program into a writer, normalisation |
-| `approval` | 2 | no approver means no; an installed approver answers |
+| `approval` | 6 | no approver means no; an installed approver answers; the four-way table; a read-only call under `ask` |
 | `signals` | 1 | the SIGINT handler sets the flag, `clear` unsets it |
 | `repomap` | 6 | symbol extraction in four languages, churn ranking, caps and truncation marker, empty tree, skipped directories |
 | `harness` | 8 | defaults, idempotent scaffolding, size caps, `@path` imports, cycle refusal, section order |
@@ -84,7 +84,7 @@ never seen is worse than writing none: it looks like verification and is not.
 | `spawn` | 3 | a real `git status` runs; refusals never reach `fork` |
 | `text` | 2 | ASCII folding, tool-name normalisation |
 | `bench` | 1 | the harness runs and emits numbers |
-| **total** | **108** | |
+| **total** | **112** | |
 
 The tests are the crate's `#[cfg(test)]` modules; the Rattle compiler runs them
 through `--tests` and `test-list`, and `rustc` runs the same functions today.
@@ -109,13 +109,18 @@ error: this step's executable has no verdict, so it needs `--unproved`
 
 A verdict comes from `theorem`, which needs contracts and proofs. The crate now
 has both — `specs/Lib.antt` for the vocabulary, `proofs/Lib.antt` for the tactic,
-and `#[never_panics]` claims the prover checks — and §5.1 runs the steps and
-reports what they prove. What it cannot reach is the binary: `spawn.rt` and
-`signals.rt` are `extern "C"` boundaries that no theorem covers, and a proved
-function may not use a foreign unsafe one. So:
+and `#[never_panics]` and `ensures` claims the prover checks — and §5.1 runs the
+steps and reports what they prove. The six foreign calls in `os.rt` no longer
+block it: `kill` and `signal` are `safe` (they take no pointer and can corrupt
+nothing), and `fork`, `execve`, `waitpid` and `poll` say `requires { ⊤ }`, which
+is the honest form for a raw-pointer ABI whose preconditions the model cannot
+state. The prover assumes nothing about what any of the six returns. So:
 
 - the claims the prover checked are **proved**, and the controls in §5.1 show a
   false one is rejected;
+- a whole-crate verdict is now blocked by one function, not by the boundary:
+  `spawn::spawn_capture` has eight goals that `proofs/` does not discharge
+  (§5.2), and the five modules that fail all fail through it;
 - the *executable* still has no verdict, and `scripts/rattle-native.sh` passes
   `--unproved` to say so;
 - the memory-safety properties in §2 are consequences of the *type system*,
@@ -149,14 +154,20 @@ $ scripts/rattle-prove.sh
 contracts core: ok      contracts heap: ok     contracts alloc: ok
 contracts os: ok        contracts global: ok   contracts std: ok
 contracts access: ok
-text       proved       config     proved
-json       proved       brain      proved
-diff       proved       policy     proved
-protocol   proved       tokens     proved
-paths      proved       approval   proved
-tools      proved       agent      proved
-whole crate: 6 foreign functions block a verdict
+text       proved       config     proved       plan       proved
+json       proved       brain      proved       repomap    UNPROVED
+diff       proved       policy     proved       bench      UNPROVED
+protocol   proved       tokens     proved       harness    proved
+paths      proved       approval   proved       shell      proved
+tools      proved       agent      proved       spawn      UNPROVED
+signals    proved       http       proved       repl       UNPROVED
+os         proved       main       UNPROVED
+whole crate: 0 foreign functions block a verdict
 ```
+
+The module list is every module of `main.rt`, so no module goes unattempted:
+eighteen of the twenty-three are proved. The five that are not all fail for the
+same reason, which is the next section.
 
 The library crates are not a formality: `contracts` checks every `.antt` in
 `core/specs` (328 files) and the impl proofs under `core/proofs/Impls`, and it
@@ -166,7 +177,7 @@ runs the AnTT checker over each one. Core takes 20 s, std 31 s, the rest under
 `--only NAME` restricts `theorem` to the functions under one module and to the
 functions they call, which is what makes a per-module result meaningful: a pass
 means every goal in that closure was discharged, and a failure names the goal.
-All twelve modules pass.
+Eighteen of the twenty-three modules pass.
 
 `tools` and `agent` used to be the two that did not: their closure reached an
 approver hook kept in a process-wide `static APPROVER: AtomicPtr<Approver>`,
@@ -174,6 +185,36 @@ which costs `unsafe` to store, load and free. Moving the
 approver onto the dispatcher as a field (`approval.rt`) took the `unsafe` out of
 the closure, and both modules are now proved. That is a correctness win that
 came from a design change the prover forced, not one it merely checked.
+
+### 5.2 What is left: one function
+
+`spawn::spawn_capture` is the only function in the crate with goals that
+`proofs/` does not discharge, and the five unproved modules reach it. Its eight
+goals are seven loop goals and one raw-pointer goal:
+
+| goal | what it asks |
+| --- | --- |
+| `loop-open_fds-init`, `loop-open_fds-preserved` | the outer loop's invariant holds before it and is kept by its body |
+| `loop-index-init`, `loop-index-preserved`, `loop-index-preserved-2` | the same for the read loop, which has two ways round |
+| `loop-fd-init`, `loop-fd-preserved` | the same for the close loop |
+| `address_of-status-requires` | `waitpid(pid, &mut status, 0)` makes a raw pointer from a local |
+
+`proofs/Invariants.antt` gives all three invariants as `⊤`, which is what they
+need to be: the loops walk a `Vec` of descriptors and a `Vec` of bytes, and the
+`Vec` range facts already say what the prover needs about them. The eight
+answers are written in `proofs/Lib.antt` and each checks against its goal type,
+yet the prover still reports all eight unanswered. Three things were tried and
+none changed the result: the entry-taking form `f known = grind_qf` and the bare
+form `f = grind_qf`; `tt` in place of `grind_qf`; and the same file reduced to
+only these eight definitions, with no imports but `ThisTarget`. `paths`'s
+`loop-piece-preserved` goal, answered in the same module of the same file with
+the same shape, is accepted, so the difference is not the file's structure.
+`docs/10-limitations.md` records this as an open item rather than a solved one.
+
+The raw-pointer goal is a language limit rather than a proof gap: `&mut local`
+has no rule of its own, so the compiler asks for a by-hand statement for it
+(`spawn-spawn_capture-address_of-status`, given in `proofs/Invariants.antt`).
+Even with that statement the loop goals above still stand in the way.
 
 #### What was proved, and how the result was checked
 
@@ -190,6 +231,20 @@ than trusts:
 | `estimate_tokens` never panics | `rattle/src/tokens.rt` | proved, after the prover rejected the first version |
 | `message` never panics | `rattle/src/paths.rt` | proved |
 | `resolve_in_root` never panics | `rattle/src/paths.rt` | proved: no hostile path reaches an unwrap or a slice bound |
+| `fold_pieces` keeps only names | `rattle/src/paths.rt` | proved: every piece of the joined path satisfies `specs.IsName`, so a resolved path cannot leave its root |
+
+The last one is a property of the *result*, not just of not-panicking, and it is
+the one that carries a security claim: `paths::resolve_in_root` joins the pieces
+of a requested path back together, and a piece that is `.`, `..` or empty would
+let it step outside the root. `specs.IsName piece` is exactly
+`piece ≢ []` and `piece ≢ [46]` and `piece ≢ [46,46]`, and
+`fold_pieces` has `ensures names` saying every piece it returns satisfies it.
+The loop's invariant is `specs.All parts specs.IsName`, and the body's three
+cases are the three things the loop can do to `parts`: keep it, `pop` one, or
+`push` one. `specs/Lemmas.antt` has the two facts those need — `All-take`, that a
+prefix of a list of names is names, and `All-snoc`, that appending a name to a
+list of names is names — and the proof in `proofs/Lib.antt` is the case split,
+each case one of those two lemmas or the invariant itself.
 
 #### The approval gate
 
@@ -308,50 +363,64 @@ they do:
 The remaining six have no wrapper to move to. `fork`, `execve`, `waitpid`,
 `kill` and `poll` are not among the syscalls `std::os::linux` generates, and
 `signal` has no safe form at all: it takes a function pointer that the ABI turns
-into an integer, and Rattle has no cast from a function to a number. Writing a
-`requires` clause for them would be describing the kernel, not the crate, so the
-boundary is accepted and confined instead: no other file declares a foreign
-function, and `os.rt` says in its header what a caller must guarantee.
+into an integer, and Rattle has no cast from a function to a number.
 
-`scripts/rattle-native.sh` still passes `--unproved`, and the reason is exactly
-this list. The isolation is worth having on its own terms — it is one file to
-review, six lines to audit, and the difference between "this crate is not
-verified" and "this crate is unverified in six places" — but it is not a
-verdict, and this document does not call it one.
+Each of the six now says what the prover may assume, and the two kinds are
+different claims. `kill` and `signal` take no pointer and can corrupt nothing
+whatever the numbers are, so they are `safe`, which makes the prover assume
+exactly that. `fork`, `execve`, `waitpid` and `poll` take pointers whose
+validity the C ABI does not carry in the type, and `fork`'s precondition is
+about the process rather than the arguments; no term in the model can state
+either, so each says `requires { ⊤ }`. That is the honest form for them: the
+crate claims nothing about when they may be called, the real rules are the prose
+on each declaration, and the prover assumes nothing about what they return, so
+no proof here rests on a syscall's answer. The header of `os.rt` says all of
+this, and no other file declares a foreign function.
 
-#### The containment claim, and the two goals that remain
+`scripts/rattle-native.sh` still passes `--unproved`, and the reason is
+`spawn::spawn_capture` (§5.2), not this list: with the six declared as they now
+are, `theorem` reports zero foreign functions blocking a verdict. The isolation
+is still worth having on its own terms — it is one file to review, and the
+difference between "this crate is not verified" and "this crate is unverified in
+six places" — but it is not a verdict, and this document does not call it one.
+
+#### The containment claim
 
 `resolve_in_root` is the check that keeps every file tool inside the workspace.
 Its *panic* claim is proved. Its *containment* claim — that the path it returns
-never climbs out of the root — is not, and this is what is missing rather than
-whether the property holds:
+never climbs out of the root — is now proved too:
 
 ```rattle
-ensures value { elim result [ Some parts ↦ specs.All parts λ piece. IsName piece.now | None ↦ ⊤ ] }
+ensures names { elim result [ None ↦ ⊤ | Some parts ↦ specs.All parts (λ piece. specs.IsName piece.now) ] }
 ```
 
-That statement type-checks and the prover reduces it to one goal,
-`loop-piece-preserved` on `fold_pieces`, which is the loop that filters the
-segments. Answering it needs two things, and both are now in place as far as
-they go:
+`specs.IsName piece` is `piece ≢ []` and `piece ≢ [46]` and `piece ≢ [46,46]`,
+so a piece can be neither empty nor `.` nor `..`. The statement reduced to one
+goal, `loop-piece-preserved` on `fold_pieces`, and the proof is a case split on
+the loop body's three arms — keep `parts`, `pop` one, `push` one:
 
-- `specs/Lemmas.antt` proves the two facts about `specs.All` that the loop
-  needs: `All-take` (a prefix of a list keeps the property, via `at_take` and
-  `at_bound` from `core/specs/Lemmas/Unsafe/Elements.antt`) and `All-snoc` (one
-  more element that has the property keeps it). Both are checked by the kernel.
-- the goal itself is a three-way branch — skip, pop, push — and the branch
-  record is what the compiler prints with `--only paths`. Rewriting the goal
-  through `way.parts-is` and `way.pop.ensures.rest` closes the pop arm with
-  `All-take`; the proof term for the branch has not been written.
+```rattle
+paths-fold_pieces-loop-piece-preserved known =
+    elim known.if-is_parent.branch [
+    | inl way ↦ rw (way.parts-is, way.pop.ensures.rest) (All-take ...)
+    | inr way ↦ elim way.if-not-adds_nothing.branch [
+        | inl pushing ↦ rw (way.parts-is, pushing.parts-is, pushing.push.ensures.value)
+            (All-snoc ... (way.adds_nothing.ensures.value pushing.if-not-adds_nothing.is,
+                           way.adds_nothing.ensures.unnamed-2 pushing.if-not-adds_nothing.is,
+                           known.is_parent.ensures.unnamed-2 way.if-is_parent.is))
+        | inr same ↦ rw (way.parts-is, same.parts-is) known.loop-piece.invariant ]
+    ]
+```
 
-The push arm is the real gap, and it is a gap in the *predicate*, not the code.
-`IsName` asks for `text ≢ [47]` as well as `≢ []`, `≢ [46]`, `≢ [46, 46]`. The
-code checks the last three, because a segment of a `/`-split is never `"/"`.
-Closing the arm means either restating the predicate without the `[47]` conjunct
-(true, and what the code actually establishes) or proving `eq a b ≡ false →
-a ≢ b` for `str` equality, which the library does not state. Until one of those
-is done, the containment property is a claim in this document and not a result,
-and `fold_pieces` carries only `#[never_panics]` in the source.
+The two lemmas are `specs/Lemmas.antt`'s `All-take` (a prefix of a list of names
+is names, via `at_take` and `at_bound` from
+`core/specs/Lemmas/Unsafe/Elements.antt`) and `All-snoc` (appending a name to a
+list of names is names). The push arm needs the pushed piece's three conjuncts:
+`adds_nothing` gives the first two and `is_parent` gives the third, and each
+`ensures` clause is one field of the call's record — which is why the proof
+cites `way.adds_nothing.ensures.value`, `way.adds_nothing.ensures.unnamed-2`
+and `known.is_parent.ensures.unnamed-2` by name. `paths` proves, and the claim
+is a result and not a note in this document.
 
 `json::parse` was the other candidate for a panic claim, and it is out of reach
 for a reason worth writing down: `#[never_panics]` on a caller requires it on

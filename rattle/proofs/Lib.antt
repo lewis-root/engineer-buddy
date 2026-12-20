@@ -3,7 +3,78 @@
 --
 -- Proofs for the buddy crate.
 --
--- A default tactic tries every goal the crate leaves open. It draws on the
--- lemmas in specs/Lemmas.antt, which is where the facts about `specs.All` live.
+-- `paths::fold_pieces` keeps only names, which is what keeps a resolved path
+-- under its root. The loop's invariant is `specs.All parts specs.IsName`; the
+-- body either keeps `parts`, drops one with `pop`, or appends one with `push`,
+-- and `specs.Lemmas` has the two facts those steps need.
+--
+-- `spawn::spawn_capture`'s three loops carry `⊤`, so their goals are closed by
+-- `grind_qf`. `waitpid` takes `&mut status`; turning a local into a raw pointer
+-- has no rule of its own, so its `requires` is answered here too.
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal,
+    spawn-spawn_capture-loop-open_fds-init-goal,
+    spawn-spawn_capture-loop-index-init-goal,
+    spawn-spawn_capture-loop-index-preserved-goal,
+    spawn-spawn_capture-loop-index-preserved-2-goal,
+    spawn-spawn_capture-loop-open_fds-preserved-goal,
+    spawn-spawn_capture-loop-fd-init-goal,
+    spawn-spawn_capture-loop-fd-preserved-goal,
+    spawn-spawn_capture-address_of-status-requires-goal
+
+from Rattle.buddy.specs use All, IsName
+from Rattle.buddy.specs.Lemmas use All-snoc, All-take
+from native.List use length, take
+from std.List use List
+
+pub paths-fold_pieces-loop-piece-preserved {𝓁} : paths-fold_pieces-loop-piece-preserved-goal {𝓁}
+paths-fold_pieces-loop-piece-preserved known =
+    elim known.if-is_parent.branch [
+    | inl way ↦
+        rw (way.parts-is, way.pop.ensures.rest)
+            (All-take (length known.loop-piece.parts - 1) known.loop-piece.parts
+                (λ piece. IsName piece.now) known.loop-piece.invariant)
+    | inr way ↦
+        elim way.if-not-adds_nothing.branch [
+        | inl pushing ↦
+            rw (way.parts-is, pushing.parts-is, pushing.push.ensures.value)
+                (All-snoc known.loop-piece.parts (λ piece. IsName piece.now)
+                    known.in-Some.field-0.now known.loop-piece.invariant
+                    (way.adds_nothing.ensures.value pushing.if-not-adds_nothing.is,
+                     way.adds_nothing.ensures.unnamed-2 pushing.if-not-adds_nothing.is,
+                     known.is_parent.ensures.unnamed-2 way.if-is_parent.is))
+        | inr same ↦
+            rw (way.parts-is, same.parts-is) known.loop-piece.invariant
+        ]
+    ]
+
+pub spawn-spawn_capture-loop-open_fds-init {𝓁} : spawn-spawn_capture-loop-open_fds-init-goal {𝓁}
+spawn-spawn_capture-loop-open_fds-init = grind_qf
+
+pub spawn-spawn_capture-loop-index-init {𝓁} : spawn-spawn_capture-loop-index-init-goal {𝓁}
+spawn-spawn_capture-loop-index-init = grind_qf
+
+pub spawn-spawn_capture-loop-index-preserved {𝓁} : spawn-spawn_capture-loop-index-preserved-goal {𝓁}
+spawn-spawn_capture-loop-index-preserved = grind_qf
+
+pub spawn-spawn_capture-loop-index-preserved-2 {𝓁} : spawn-spawn_capture-loop-index-preserved-2-goal {𝓁}
+spawn-spawn_capture-loop-index-preserved-2 = grind_qf
+
+pub spawn-spawn_capture-loop-open_fds-preserved {𝓁} : spawn-spawn_capture-loop-open_fds-preserved-goal {𝓁}
+spawn-spawn_capture-loop-open_fds-preserved = grind_qf
+
+pub spawn-spawn_capture-loop-fd-init {𝓁} : spawn-spawn_capture-loop-fd-init-goal {𝓁}
+spawn-spawn_capture-loop-fd-init known = tt
+
+pub spawn-spawn_capture-loop-fd-preserved {𝓁} : spawn-spawn_capture-loop-fd-preserved-goal {𝓁}
+spawn-spawn_capture-loop-fd-preserved = grind_qf
+
+pub spawn-spawn_capture-address_of-status-requires {𝓁} : spawn-spawn_capture-address_of-status-requires-goal {𝓁}
+spawn-spawn_capture-address-of-status-requires known = grind_qf

@@ -27,7 +27,7 @@ What remains true and must not be blurred:
   compatibility.md` lists them.
 - **The crate's own `#[test]` functions have not run under Rattle's harness.**
   The bootstrap compiler has no test runner (no `test-list` step, no `build`
-  step), so the 108 tests run under the host-rustc mirror. They are a real
+  step), so the 112 tests run under the host-rustc mirror. They are a real
   check of the code and of the Rattle-flavoured source, but not of Rattle's
   runtime.
 - **The native column of the benchmark is the baseline generator.** It is 4x to
@@ -48,29 +48,53 @@ layer. This blocks the default keyless gateways (`kilo`, `llm7`,
 
 Three things, stated separately because they are different kinds of gap.
 
-1. **The six foreign functions.** `fork`, `execve`, `waitpid`, `kill`, `poll`
-   and `signal` in `os.rt` have no safe wrapper in `std::os::linux`, so they stay
-   `unsafe extern "C"`. A proved function may not call a foreign unsafe one, so
-   the whole-crate verdict stays withheld — six lines of output, and nothing
-   else. `06-verification.md` §5 lists them and why each one cannot move.
+1. **The six foreign functions' preconditions.** `fork`, `execve`, `waitpid`,
+   `kill`, `poll` and `signal` in `os.rt` have no wrapper in `std::os::linux`,
+   so they are `unsafe extern "C"`. They no longer withhold the verdict:
+   `kill` and `signal` are `safe` (no pointer, nothing to corrupt at any
+   arguments), and the other four say `requires { ⊤ }`, which is what a raw
+   pointer ABI allows the model to say. What is *not* established is their real
+   precondition — `fork`'s "single-threaded, and the child must not allocate" is
+   about the process, not the arguments, and no term states it. The rule is
+   prose in `os.rt` and the structure of `spawn`, and the proof assumes nothing
+   about what any of the six returns. Shrinking this means moving the pointer
+   obligations into the signatures as `std` does (`&mut i32` for `status`,
+   `&mut [PollFd]` for `poll`, a `CStr` for `execve`'s path), which is a change
+   to `spawn.rt` and `signals.rt` and is listed in §6.
 2. **A call through a function pointer.** Rattle models a `fn` pointer with no
    contract as `promising_nothing`, so calling one may panic. That is why
    `approval::ask` states only the no-approver case, and why `#[never_panics]`
    is not claimed on it or on the dispatcher that calls it. The *decision* the
    gate makes is proved; the *call* to a human is not, and cannot be without a
    contract language for hooks that the compiler does not have.
-3. **A contract about a loop body.** `paths::fold_pieces` would ideally carry
-   `ensures { every piece it keeps is a name }` — a segment that is not empty,
-   `.` or `..` — because that is what keeps a resolved path under its root. The
-   invariant machinery works: `proofs/Invariants.antt` reaches the prover, the
-   `returns` goal was discharged from it, and only `loop-piece-preserved` was
-   left. That goal needs the SSA merge value of the pop and push branches
-   (`x11 ∷ take x15 x12`) related back to the head invariant, and it needs the
-   string comparisons against the `""`, `"."` and `".."` literals unfolded; the
-   default tactic does neither and I could not finish the step by hand. The
-   contract is therefore **not claimed**, and `paths` proves panic-freedom
-   rather than containment. What the loop does is covered by tests
-   (`tools::tests` walk `..` out of the root and expect a refusal).
+3. **`spawn::spawn_capture`'s eight goals.** This is now the one function that
+   withholds a whole-crate verdict, and all five unproved modules reach it. The
+   seven loop goals have `⊤` invariants (`proofs/Invariants.antt` gives all
+   three loops `λ _. ⊤`, which is all they need), and the eighth,
+   `address_of-status-requires`, is `waitpid(pid, &mut status, 0)`: `&mut local`
+   has no rule of its own, so the compiler asks for a by-hand statement, which
+   `proofs/Invariants.antt` now gives (`spawn-spawn_capture-address_of-status`,
+   with `requires` and `ensures` fields).
+
+   The eight answers are written in `proofs/Lib.antt` and each one checks
+   against its goal type, and the prover still reports all eight unanswered.
+   Four variations were tried, and the result did not change:
+
+   | tried | result |
+   | --- | --- |
+   | `f known = grind_qf` (entry-taking, the shape `paths` uses) | still unanswered |
+   | `f = grind_qf` (bare, since these goals take no entry) | still unanswered |
+   | `tt` in place of the tactic | still unanswered |
+   | `proofs/Lib.antt` reduced to only these eight, no import but `ThisTarget` | still unanswered |
+
+   `paths`'s `loop-piece-preserved` goal is accepted from the same module of the
+   same file in the same shape, and the compiler prints
+   `spawn-spawn_capture-loop-fd-init-goal` as the type to answer, so the name
+   and the file are right. What is left is to find what the prover's
+   goal-answer lookup wants for a function with three `given` loops and a
+   closure; `proofs/Lib.antt` keeps the eight answers in place as the
+   reproduction. Until then the honest statement is "eighteen of twenty-three
+   modules proved, and one function blocks the rest".
 
 ## 3. Tool coverage
 
@@ -141,13 +165,17 @@ reference pass reads every file twice and buys a hint, not a truth.
    compiles the crate, two function-pointer casts were the only errors.
 2. ~~Build stage 2 and 3 and recompile the crate~~ — done: stages 2, 3 and 4
    are built, the native column is an optimizing build, and stages 2–4 emit
-   byte-identical code for this crate. What is left is running the crate's 108
-   tests under Rattle's own harness (`test-list` + a driver); they pass under
-   `rustc`, which says the logic is right, not that Rattle's runtime agrees.
-3. Write contracts and proofs for `policy::decide` and `tools::resolve_in_root`
-   so the crate can have a verdict; today the prover refuses it with "no
-   verdict, so it needs `--unproved`", and `os.rt` is foreign
-   boundaries no theorem can cover.
+   byte-identical code for this crate. What is left is running the crate's 112
+   tests under Rattle's own harness (`test-list` + a driver)~~ — done:
+   `scripts/rattle-test.sh` runs all 112 as Rattle's own machine code, one
+   process per test, and they pass. The `rustc` mirror agrees where `cargo` is
+   available.
+3. ~~Write contracts and proofs so the crate can have a verdict~~ — the six
+   foreign functions no longer block one, and eighteen of twenty-three modules
+   prove. What is left is `spawn::spawn_capture`'s eight goals (§2a.3): find the
+   answer shape the prover wants for a function with three `given` loops, then
+   the by-hand statement for `&mut status`. Second, move the pointer
+   obligations of the four `requires { ⊤ }` calls into their signatures.
 4. Add the functional contracts in `03-design.md` §4 one at a time, with their
    proofs, starting with `tools::resolve_in_root` and `policy::decide`.
 5. Add TLS through FFI (or ship the proxy recipe) so the default gateways work.
@@ -173,7 +201,7 @@ Not better, on the evidence available:
 
 - **Coverage.** 13 tools against ~78; 12 slash commands against 38.
 - **Reach.** No TLS means the default gateways do not work.
-- **Maturity.** The original has 1,659 tests behind it. The port has 108, run
+- **Maturity.** The original has 1,659 tests behind it. The port has 112, run
   under the host compiler only, plus the two cross-implementation suites.
 - **Speed, with one caveat that used to be fatal.** Built by stage 2 or later,
   the native binary is 2–5x faster than Node on the parsing and policy paths

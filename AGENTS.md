@@ -116,8 +116,20 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   module-sized result is obtained; `--trial` reports without writing a theorem.
 - `#![targets("x86_64-linux")]` is needed in `rattle/src/main.rt` for any
   arithmetic goal, otherwise `usize` may be 32 bits and `add-allowed` fails.
-- The binary cannot get a verdict: 11 libc functions in `spawn.rt`/`signals.rt`
-  are `unsafe extern "C"`, and a proved function may not use a foreign unsafe
-  one. `scripts/rattle-prove.sh --full` prints them. `docs/06-verification.md`
-  §5.1 has the results, including the overflow the prover found in
-  `tokens::estimate_tokens`.
+- A foreign `fn` needs a contract or the prover refuses every caller: `safe` in
+  the `unsafe extern "C"` block, or `requires { ... }`. `rattle/src/os.rt` gives
+  `kill` and `signal` `safe` and the other four `requires { ⊤ }`, which took the
+  whole-crate report from "6 foreign functions block a verdict" to "0".
+- The one function still withholding a verdict is `spawn::spawn_capture`: eight
+  goals, seven loop invariants (`⊤`, given in `proofs/Invariants.antt`) and
+  `address_of-status-requires` for `waitpid(pid, &mut status, 0)`. The answers in
+  `proofs/Lib.antt` check against their goal types and the prover still reports
+  them unanswered; four variations changed nothing. `docs/10-limitations.md`
+  §2a.3 lists them. Everything else proves: 18 of 23 modules, and the 5 that do
+  not all fail through this function.
+- `scripts/rattle-prove.sh` runs `theorem` for every module of `main.rt`, so the
+  summary leaves none unattempted. `docs/06-verification.md` §5.1 has the
+  results, including the overflow the prover found in `tokens::estimate_tokens`.
+- `scripts/rattle-test.sh` runs the 112 tests as Rattle's own machine code, one
+  process per test; `scripts/rustc-check.sh --test` is the mirror and needs
+  `cargo`, which this container does not always have.

@@ -26,10 +26,9 @@
 #
 # What a pass means: `theorem` returning 0 for `--only NAME` means the prover
 # discharged every goal of the functions under that module and of the functions
-# they call. It is not a verdict for the binary: the crate calls 11 libc
-# functions through `unsafe extern "C"` in spawn.rt and signals.rt, and the
-# prover refuses a proved function that uses a foreign unsafe one, which the
-# `--full` run reports.
+# they call. It is not a verdict for the binary: the `--full` run proves every
+# function of the crate at once, and it is the only line that says whether the
+# crate as a whole has a verdict.
 #
 # Environment: RATTLE_SRC, RATTLE_BIN.
 set -euo pipefail
@@ -41,7 +40,9 @@ OUT="$HERE/build/proof"
 NATIVE="$HERE/build/native"
 LOGIC="$HERE/build/logic"
 THREADS="${THREADS:-4}"
-MODULES="text,json,diff,protocol,config,brain,policy,tokens,paths,approval,tools,agent"
+# Every module of main.rt, so the summary leaves no module unattempted.
+MODULES="text,json,diff,protocol,config,brain,policy,tokens,paths,approval,tools,agent,\
+plan,repomap,bench,harness,shell,spawn,signals,http,repl,os,main"
 order=(core os access heap global alloc std)
 declare -A below=(
   [core]=""

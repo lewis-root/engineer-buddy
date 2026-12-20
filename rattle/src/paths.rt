@@ -31,23 +31,54 @@ impl PathError {
     }
 }
 
+/// Whether the segment is `..`, the one that climbs.
+///
+/// The two clauses say what the comparison means in the model: a yes is the
+/// two code points of `..`, and a no is that the segment is not those two. The
+/// second is what the containment proof needs and what a bare `match` in the
+/// loop body could not give it.
+#[never_panics]
+fn is_parent(text: &str) -> bool
+    ensures { result ≡ true → text.now ≡ [ 46, 46 ] }
+    ensures { result ≡ false → text.now ≢ [ 46, 46 ] }
+{
+    match text {
+        ".." => true,
+        _ => false,
+    }
+}
+
+/// Whether the segment adds nothing to the path: the empty string and `.`.
+#[never_panics]
+fn adds_nothing(text: &str) -> bool
+    ensures { result ≡ false → text.now ≢ [] }
+    ensures { result ≡ false → text.now ≢ [ 46 ] }
+{
+    match text {
+        "" | "." => true,
+        _ => false,
+    }
+}
+
 /// The segments that survive, or `None` when a `..` would climb above the root.
 ///
 /// An empty piece and `.` add nothing, `..` removes one, and anything else is
 /// kept. A kept piece is never empty, `.` or `..`, so a kept piece cannot climb
-/// and the answer is only ever a list of names.
+/// and the answer is only ever a list of names. `is_parent` and `adds_nothing`
+/// are the two tests, and their contracts are what lets the prover carry that
+/// "kept piece is a name" fact through the loop.
 #[never_panics]
-pub fn fold_pieces<'a>(pieces: &[&'a str]) -> Option<Vec<&'a str>> {
+pub fn fold_pieces<'a>(pieces: &[&'a str]) -> Option<Vec<&'a str>>
+    ensures names { elim result [ None ↦ ⊤ | Some parts ↦ specs.All parts (λ piece. specs.IsName piece.now) ] }
+{
     let mut parts: Vec<&str> = Vec::new();
     for piece in pieces {
-        match *piece {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return None;
-                }
+        if is_parent(piece) {
+            if parts.pop().is_none() {
+                return None;
             }
-            other => parts.push(other),
+        } else if !adds_nothing(piece) {
+            parts.push(piece);
         }
     }
     Some(parts)
