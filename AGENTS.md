@@ -17,7 +17,10 @@ anything; it is the state of the tree, not a plan.
 ## Commands
 
 ```bash
-scripts/rustc-check.sh --test        # 108 tests (mirror, rustc)
+scripts/rustc-check.sh --test        # 112 tests (mirror, rustc)
+scripts/rattle-test.sh               # 112 tests (native Rattle build)
+scripts/rattle-native.sh             # -> build/native/buddy
+scripts/rattle-prove.sh --full       # contracts + theorem per module + whole crate
 scripts/rustc-check.sh --release     # -> build/buddy-rustc
 node tests/e2e_loop.mjs build/buddy-rustc                     # 12/12
 node tests/e2e_loop.mjs build/buddy-rustc --approval --signals # 17/17
@@ -27,11 +30,15 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
 
 ## Rules that keep this honest
 
-- The Rattle compiler has never built this crate here (see `docs/10-limitations.md`
-  §1). Every number comes from the rustc mirror and is labelled as such. Do not
-  claim Rattle codegen results.
-- `spawn.rt`, `signals.rt` and `approval.rt` are FFI or pointer-cast modules;
-  they are outside the proofs and marked unproved.
+- The Rattle compiler builds this crate natively (`build/native/buddy`), and the
+  numbers in `docs/08a-microbench.md` come from that binary; the rustc mirror is
+  the second column. Keep saying which binary a number came from.
+- Twelve modules are proved (`--only`): text, json, diff, protocol, config,
+  brain, policy, tokens, paths, approval, tools, agent. The whole-crate verdict
+  stops at six foreign functions in `os.rt`; nothing else blocks it.
+- `spawn.rt` and `signals.rt` are the FFI/pointer-cast modules and stay outside
+  the proofs. `approval.rt` is not one any more: the approver is a
+  `Dispatcher` field, not a static hook.
 - Docs distinguish **Tested** (a test exercises it), **Proved** (a theorem in
   `06-verification.md` establishes it) and **Not ported**. Keep that split.
 
@@ -43,6 +50,17 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   `delayMs` simulates a slow model for the Ctrl+C test.
 - The REPL reads stdin line by line, and the approval prompt reads the *next*
   line: in a piped session, write the command, then `y`, then `/exit`.
+- `theorem` takes three separate inputs: `--spec Lib.antt=buddy/specs/Lib.antt`,
+  `--antt Lib.antt=buddy/proofs/Lib.antt`, and
+  `--antt Invariants.antt=buddy/proofs/Invariants.antt`. Leave out the last one
+  and every loop invariant is `⊤`, which looks exactly like "the prover had
+  nothing to say".
+- A loop invariant is `λ state. <proposition>`, one field per loop, named after
+  the loop's label (`for piece in ..` is `loop-piece`), in
+  `proofs/Invariants.antt` under `mod invariants ⦃this_target : ThisTarget⦄`.
+- An `abbrev` takes its parameters from its type, not from a binder list:
+  `abbrev pub Foo : List ℕ → Type 0`, then `Foo text = ...`. A `(x : A)` binder
+  after the name is read as a Σ binder and rejected.
 
 ## The native build (stage 1 bootstrap)
 
