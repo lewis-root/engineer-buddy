@@ -122,11 +122,12 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   whole-crate report from "6 foreign functions block a verdict" to "0".
 - The one function still withholding a verdict is `spawn::spawn_capture`: eight
   goals, seven loop invariants (`⊤`, given in `proofs/Invariants.antt`) and
-  `address_of-status-requires` for `waitpid(pid, &mut status, 0)`. The answers in
-  `proofs/Lib.antt` check against their goal types and the prover still reports
-  them unanswered; four variations changed nothing. `docs/10-limitations.md`
-  §2a.3 lists them. Everything else proves: 18 of 23 modules, and the 5 that do
-  not all fail through this function.
+  `address_of-status-requires` for `waitpid(pid, &mut status, 0)`. No answer
+  shape is accepted for the loop goals, and the by-hand statement cannot be
+  written at all because the `Entry` its type needs is not exported by any
+  module antt can reach. `docs/10-limitations.md` §2a.3 has both. Everything
+  else proves: 18 of 23 modules, and the 5 that do not all fail through this
+  function.
 - `scripts/rattle-prove.sh` runs `theorem` for every module of `main.rt`, so the
   summary leaves none unattempted. `docs/06-verification.md` §5.1 has the
   results, including the overflow the prover found in `tokens::estimate_tokens`.

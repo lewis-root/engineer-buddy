@@ -8,9 +8,11 @@
 -- body either keeps `parts`, drops one with `pop`, or appends one with `push`,
 -- and `specs.Lemmas` has the two facts those steps need.
 --
--- `spawn::spawn_capture`'s three loops carry `⊤`, so their goals are closed by
--- `grind_qf`. `waitpid` takes `&mut status`; turning a local into a raw pointer
--- has no rule of its own, so its `requires` is answered here too.
+-- `spawn::spawn_capture` is the one function left, and its eight goals are not
+-- answered here: `docs/10-limitations.md` §2a.3 has the four shapes that were
+-- tried and the two reasons none of them is accepted. `proofs/Invariants.antt`
+-- still gives its three loops `⊤` and states the raw-pointer statement, which
+-- takes the "no rule proves this statement" error off the function.
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
@@ -19,15 +21,7 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌-◌
-from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal,
-    spawn-spawn_capture-loop-open_fds-init-goal,
-    spawn-spawn_capture-loop-index-init-goal,
-    spawn-spawn_capture-loop-index-preserved-goal,
-    spawn-spawn_capture-loop-index-preserved-2-goal,
-    spawn-spawn_capture-loop-open_fds-preserved-goal,
-    spawn-spawn_capture-loop-fd-init-goal,
-    spawn-spawn_capture-loop-fd-preserved-goal,
-    spawn-spawn_capture-address_of-status-requires-goal
+from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal
 
 from Rattle.buddy.specs use All, IsName
 from Rattle.buddy.specs.Lemmas use All-snoc, All-take
@@ -54,27 +48,3 @@ paths-fold_pieces-loop-piece-preserved known =
             rw (way.parts-is, same.parts-is) known.loop-piece.invariant
         ]
     ]
-
-pub spawn-spawn_capture-loop-open_fds-init {𝓁} : spawn-spawn_capture-loop-open_fds-init-goal {𝓁}
-spawn-spawn_capture-loop-open_fds-init = grind_qf
-
-pub spawn-spawn_capture-loop-index-init {𝓁} : spawn-spawn_capture-loop-index-init-goal {𝓁}
-spawn-spawn_capture-loop-index-init = grind_qf
-
-pub spawn-spawn_capture-loop-index-preserved {𝓁} : spawn-spawn_capture-loop-index-preserved-goal {𝓁}
-spawn-spawn_capture-loop-index-preserved = grind_qf
-
-pub spawn-spawn_capture-loop-index-preserved-2 {𝓁} : spawn-spawn_capture-loop-index-preserved-2-goal {𝓁}
-spawn-spawn_capture-loop-index-preserved-2 = grind_qf
-
-pub spawn-spawn_capture-loop-open_fds-preserved {𝓁} : spawn-spawn_capture-loop-open_fds-preserved-goal {𝓁}
-spawn-spawn_capture-loop-open_fds-preserved = grind_qf
-
-pub spawn-spawn_capture-loop-fd-init {𝓁} : spawn-spawn_capture-loop-fd-init-goal {𝓁}
-spawn-spawn_capture-loop-fd-init known = tt
-
-pub spawn-spawn_capture-loop-fd-preserved {𝓁} : spawn-spawn_capture-loop-fd-preserved-goal {𝓁}
-spawn-spawn_capture-loop-fd-preserved = grind_qf
-
-pub spawn-spawn_capture-address_of-status-requires {𝓁} : spawn-spawn_capture-address_of-status-requires-goal {𝓁}
-spawn-spawn_capture-address-of-status-requires known = grind_qf

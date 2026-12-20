@@ -201,20 +201,21 @@ goals are seven loop goals and one raw-pointer goal:
 
 `proofs/Invariants.antt` gives all three invariants as `⊤`, which is what they
 need to be: the loops walk a `Vec` of descriptors and a `Vec` of bytes, and the
-`Vec` range facts already say what the prover needs about them. The eight
-answers are written in `proofs/Lib.antt` and each checks against its goal type,
-yet the prover still reports all eight unanswered. Three things were tried and
-none changed the result: the entry-taking form `f known = grind_qf` and the bare
-form `f = grind_qf`; `tt` in place of `grind_qf`; and the same file reduced to
-only these eight definitions, with no imports but `ThisTarget`. `paths`'s
-`loop-piece-preserved` goal, answered in the same module of the same file with
-the same shape, is accepted, so the difference is not the file's structure.
-`docs/10-limitations.md` records this as an open item rather than a solved one.
+`Vec` range facts already say what the prover needs about them. That takes the
+"no rule proves this statement" error off the function, and the eight goals stay
+open for two reasons that are both the compiler's:
 
-The raw-pointer goal is a language limit rather than a proof gap: `&mut local`
-has no rule of its own, so the compiler asks for a by-hand statement for it
-(`spawn-spawn_capture-address_of-status`, given in `proofs/Invariants.antt`).
-Even with that statement the loop goals above still stand in the way.
+- the raw-pointer goal needs a by-hand statement whose type mentions `Entry`,
+  and no module antt can reach exports `Entry` — not `Rattle.buddy.crate.needs`,
+  not `RattleGenerated.Prelude`, `.Source` or `.Terms`. The advice the compiler
+  prints cannot be followed as printed;
+- the seven loop goals stay listed as unanswered whatever shape the answer
+  takes: `f known = grind_qf`, `f = grind_qf`, `tt`, and the same file reduced
+  to only these eight definitions with no import but `ThisTarget` all give the
+  same result. `paths`'s `loop-piece-preserved`, answered in the same module of
+  the same file in the same shape, is accepted.
+
+`docs/10-limitations.md` §2a.3 has both with the reproduction.
 
 #### What was proved, and how the result was checked
 

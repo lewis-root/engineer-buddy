@@ -76,24 +76,47 @@ Three things, stated separately because they are different kinds of gap.
    `proofs/Invariants.antt` now gives (`spawn-spawn_capture-address_of-status`,
    with `requires` and `ensures` fields).
 
-   The eight answers are written in `proofs/Lib.antt` and each one checks
-   against its goal type, and the prover still reports all eight unanswered.
-   Four variations were tried, and the result did not change:
+   Two things stand in the way, and they are different.
+
+   *The raw-pointer statement cannot be written.* The compiler asks for it in
+   this shape:
+
+   ```
+   by hand spawn-spawn_capture-address_of-status : (e : Entry spawn-spawn_capture-subject) → spawn-spawn_capture-address_of-status-goal e
+   ```
+
+   and no module antt can reach exports `Entry`. Tried and refused:
+   `Rattle.buddy.crate.needs` ("has no `Entry`"), `RattleGenerated.Prelude`,
+   `RattleGenerated.Source`, `RattleGenerated.Terms`. The real type is not even
+   the one the advice prints: it is
+   `Π (builtins : HasBuiltins). Π (entry : Entry subject). goal`, which
+   `proof-terms/src/resources/hands/declarations.rt` builds with `at_any_entry`
+   and `hands_text` abbreviates. So the one goal that needs a by-hand statement
+   has no writable statement — a gap in the compiler's own advice, not in this
+   crate.
+
+   *The seven loop goals stay unanswered.* Their invariants are `⊤`
+   (`proofs/Invariants.antt` gives all three loops `λ _. ⊤`, which is all they
+   need, and supplying them is what takes the "no rule proves this statement"
+   error off the function). Four shapes of answer were tried for the goals
+   themselves, and every one left all eight listed as unanswered:
 
    | tried | result |
    | --- | --- |
-   | `f known = grind_qf` (entry-taking, the shape `paths` uses) | still unanswered |
-   | `f = grind_qf` (bare, since these goals take no entry) | still unanswered |
-   | `tt` in place of the tactic | still unanswered |
-   | `proofs/Lib.antt` reduced to only these eight, no import but `ThisTarget` | still unanswered |
+   | `f known = grind_qf` (entry-taking, the shape `paths` uses) | unanswered |
+   | `f = grind_qf` (bare, since these goals take no entry) | unanswered |
+   | `tt` in place of the tactic | unanswered |
+   | `proofs/Lib.antt` reduced to only these eight, no import but `ThisTarget` | unanswered |
 
    `paths`'s `loop-piece-preserved` goal is accepted from the same module of the
    same file in the same shape, and the compiler prints
-   `spawn-spawn_capture-loop-fd-init-goal` as the type to answer, so the name
-   and the file are right. What is left is to find what the prover's
-   goal-answer lookup wants for a function with three `given` loops and a
-   closure; `proofs/Lib.antt` keeps the eight answers in place as the
-   reproduction. Until then the honest statement is "eighteen of twenty-three
+   `spawn-spawn_capture-loop-fd-init-goal` as the type to answer, so the name and
+   the file are right. antt does check these definitions — a name with the wrong
+   spelling gets "this clause follows the signature of ... but does not define
+   it" — so they are parsed and elaborated, and the prover still reports the
+   goals open. The dead answers were removed rather than left in place.
+
+   Until both are resolved the honest statement is "eighteen of twenty-three
    modules proved, and one function blocks the rest".
 
 ## 3. Tool coverage
