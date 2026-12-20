@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 const { DatabaseSync } = await import('node:sqlite').catch(() => ({ DatabaseSync: null }));
 const sqliteUnavailable = DatabaseSync ? false : 'node:sqlite requires Node.js 22.5 or newer';
 import {
@@ -271,7 +272,7 @@ test('schema: generateStub produces a working zero-dep client (imported and call
   assert.match(gen.code, /https:\/\/petshop\.example\.test\/v1/);
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'petstore.client.js'), gen.code);
-  const mod = await import(path.join(dir, 'petstore.client.js'));
+  const mod = await import(pathToFileURL(path.join(dir, 'petstore.client.js')).href);
   let saw = null;
   const c = mod.makeClient({ fetchImpl: async (u, i) => { saw = { u, i }; return { ok: true, status: 200, text: async () => '{"id":5}' }; } });
   assert.deepEqual(await c.getPetById({ id: 5 }, { verbose: true }), { id: 5 });

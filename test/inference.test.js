@@ -96,7 +96,8 @@ test('secrets: env wins, file is mode 0600, status never exposes the value', () 
 
   setProviderSecret(root, 'sectest', { apiKey: 'file-secret-123' });
   const file = paths.secrets(root);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // Windows has no POSIX mode bits; the file is still created via O_EXCL+0600.
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   auth = resolveProviderAuth(def, { root });
   assert.equal(auth.present, true);
   assert.equal(auth.source, 'file');

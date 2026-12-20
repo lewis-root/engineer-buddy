@@ -58,24 +58,33 @@ test('bwrap live: workspace writable, host write blocked, network off, HOME hidd
   fs.mkdirSync(path.join(root, 'sub'), { recursive: true });
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(root, 'sub', 'in.txt'), 'hello\n');
+  // A probe file rather than a -e one-liner: quoting through two shells is
+  // fragile, and the exit code is the evidence.
+  fs.writeFileSync(path.join(root, 'netprobe.js'), [
+    "const s = require('net').connect(80, '1.1.1.1');",
+    "s.on('connect', () => process.exit(9));", // 9 = egress reached the network
+    "s.on('error', () => process.exit(0));",   // expected: no route
+    "setTimeout(() => process.exit(0), 1500);",
+  ].join('\n'));
   const prefix = bwrapPrefix({ root, cwd: root, home, mode: 'workspace-write' });
   const script = [
     'echo inside > made.txt',
     'cat sub/in.txt',
     '(echo nope > /etc/buddy-sbx-escape 2>/dev/null && echo ESCAPED || echo host-write-blocked)',
-    '(node -e "const s=require(\"net\").connect(80,\"1.1.1.1\");s.on(\"connect\",()=>process.exit(1));s.on(\"error\",()=>process.exit(0));setTimeout(()=>process.exit(0),1500)" && echo network-off)',
+    '(node netprobe.js; echo "net-probe-exit=$?")',
     '(ls -A /home 2>/dev/null | grep -q . && echo HOME-VISIBLE || echo home-hidden)',
   ].join('; ');
   const r = spawnSync(`${prefix} sh -c '${script.replace(/'/g, `'\\''`)}'`, {
     cwd: root,
     encoding: 'utf8',
     timeout: 20000,
+    shell: true, // the prefix is a command line, not an executable path
     env: { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8' },
   });
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.match(r.stdout, /hello/);
   assert.match(r.stdout, /host-write-blocked/);
-  assert.match(r.stdout, /network-off/);
+  assert.match(r.stdout, /net-probe-exit=0/, `network must be unreachable inside the namespace — status=${r.status} stdout=${JSON.stringify(r.stdout)} stderr=${JSON.stringify(r.stderr)}`);
   assert.match(r.stdout, /home-hidden/);
   assert.equal(fs.readFileSync(path.join(root, 'made.txt'), 'utf8').trim(), 'inside');
 });

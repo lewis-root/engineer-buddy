@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createVimState, applyVimKey, wordRight, wordBack, wordEnd } from '../src/terminal/vim.js';
 import { createInputBox, buildFrame } from '../src/terminal/inputbox.js';
 
@@ -380,15 +381,15 @@ const COLOR_ENV = { ...process.env, NO_COLOR: '', FORCE_COLOR: '1' }; // sandbox
 test('box: buildFrame maps the cursor across newlines (the drift bug regression)', () => {
   // The painters freeze their color level at module load, so the inverse
   // caret block only exists in a fresh FORCE_COLOR=1 process (fixture).
-  execFileSync(process.execPath, [new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url).pathname, 'drift'], { stdio: 'inherit', env: COLOR_ENV });
+  execFileSync(process.execPath, [fileURLToPath(new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url)), 'drift'], { stdio: 'inherit', env: COLOR_ENV });
 });
 
 test('box: buildFrame cursor at line end after \\n sits on that row, not the next', () => {
-  execFileSync(process.execPath, [new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url).pathname, 'end'], { stdio: 'inherit', env: COLOR_ENV });
+  execFileSync(process.execPath, [fileURLToPath(new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url)), 'end'], { stdio: 'inherit', env: COLOR_ENV });
 });
 
 test('box: buildFrame caret on a CJK multi-line row (char col ≠ visual col)', () => {
-  execFileSync(process.execPath, [new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url).pathname, 'cjk'], { stdio: 'inherit', env: COLOR_ENV });
+  execFileSync(process.execPath, [fileURLToPath(new URL('./fixtures/forcecolor-cursor.mjs', import.meta.url)), 'cjk'], { stdio: 'inherit', env: COLOR_ENV });
 });
 
 test('box: ctrl+u / ctrl+k / home / end are LINE-scoped on a multi-line draft', () => {

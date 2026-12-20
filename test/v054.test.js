@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
   loadNotebook, nbEdit, notebookReadText, normalizeSource, sourceText,
@@ -32,7 +33,7 @@ import {
 import { LocalScope, buildLocalTools } from '../src/tools/local.js';
 import { BuddyError } from '../src/util.js';
 
-const REPO = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(REPO, 'src', 'index.js');
 
 function tmp() {

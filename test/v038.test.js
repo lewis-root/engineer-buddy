@@ -44,16 +44,16 @@ test('sandboxEnvOverrides: HOME swapped to the sandbox dir, SANDBOX marker set',
 });
 
 test('detectSandboxCapability: probe exit 0 → unshare capability', () => {
-  const cap = detectSandboxCapability({ run: () => ({ status: 0 }) });
+  const cap = detectSandboxCapability({ platform: 'linux', run: () => ({ status: 0 }) });
   assert.deepEqual(cap, { ok: true, kind: 'unshare', detail: 'unshare -rn verified on this machine' });
 });
 
 test('detectSandboxCapability: probe failure degrades honestly with the reason', () => {
-  const cap = detectSandboxCapability({ run: () => ({ status: 1 }) });
+  const cap = detectSandboxCapability({ platform: 'linux', run: () => ({ status: 1 }) });
   assert.equal(cap.ok, false);
   assert.equal(cap.kind, 'none');
   assert.match(cap.detail, /unshare -rn unusable here \(exit 1\)/);
-  const capErr = detectSandboxCapability({ run: () => ({ status: null, error: new Error('EPERM') }) });
+  const capErr = detectSandboxCapability({ platform: 'linux', run: () => ({ status: null, error: new Error('EPERM') }) });
   assert.match(capErr.detail, /EPERM/);
   assert.equal(capErr.ok, false);
 });
@@ -65,10 +65,10 @@ test('detectSandboxCapability: non-linux says Linux-only up front', () => {
 });
 
 test('detectBubblewrap: a working probe is the filesystem-confining backend', () => {
-  const cap = detectBubblewrap({ run: () => ({ status: 0 }) });
+  const cap = detectBubblewrap({ platform: 'linux', run: () => ({ status: 0 }) });
   assert.equal(cap.ok, true);
   assert.equal(cap.kind, 'bwrap');
-  const no = detectBubblewrap({ run: () => ({ status: 127 }) });
+  const no = detectBubblewrap({ platform: 'linux', run: () => ({ status: 127 }) });
   assert.equal(no.ok, false);
   assert.match(no.detail, /bwrap unusable/);
 });
@@ -120,11 +120,11 @@ test('bwrapPrefix workspace-read: workspace and extra roots are read-only', () =
 });
 
 test('sandbox context: danger-full-access has no overrides; read-only mode is reported', () => {
-  const danger = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 0 }), mode: 'danger-full-access' });
+  const danger = makeSandboxContext(tmpRoot(), { platform: 'linux', probe: () => ({ status: 0 }), mode: 'danger-full-access' });
   assert.equal(danger.enabled, false);
   assert.equal(danger.spawnOverrides(), null);
   assert.match(renderSandboxStatus(danger), /DANGER — full access/);
-  const ro = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 0 }), mode: 'workspace-read' });
+  const ro = makeSandboxContext(tmpRoot(), { platform: 'linux', probe: () => ({ status: 0 }), mode: 'workspace-read' });
   assert.equal(ro.enabled, true);
   assert.equal(ro.spawnOverrides().mode, 'workspace-read');
   assert.match(renderSandboxStatus(ro), /workspace-read/);
@@ -132,7 +132,7 @@ test('sandbox context: danger-full-access has no overrides; read-only mode is re
 
 test('renderSandboxStatus: off shows the way in; on names netns + home; degraded says UNAVAILABLE', () => {
   const root = tmpRoot();
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   const off = renderSandboxStatus(ctx);
   assert.match(off, /sandbox: off/);
   assert.match(off, /\/sandbox on/);
@@ -141,9 +141,9 @@ test('renderSandboxStatus: off shows the way in; on names netns + home; degraded
   const on = renderSandboxStatus(ctx);
   assert.match(on, /sandbox: ON/);
   assert.match(on, /off \(netns: unshare -rn\)/);
-  assert.match(on, /\.buddy\/sandbox\/home \(empty sandbox dir/);
+  assert.match(on.replace(/\\/g, '/'), /\.buddy\/sandbox\/home \(empty sandbox dir/);
 
-  const degraded = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 1 }) });
+  const degraded = makeSandboxContext(tmpRoot(), { platform: 'linux', probe: () => ({ status: 1 }) });
   degraded.enabled = true;
   const deg = renderSandboxStatus(degraded);
   assert.match(deg, /UNAVAILABLE — network NOT isolated/);
@@ -163,7 +163,7 @@ test('dockerProfile: the strong option is a real docker AND podman command with 
 
 test('makeSandboxContext: disabled → null overrides; enabled → prefix + env; home dir exists on disk', () => {
   const root = tmpRoot();
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   assert.equal(ctx.enabled, false);
   assert.equal(ctx.spawnOverrides(), null);
   ctx.enabled = true;
@@ -178,7 +178,7 @@ test('makeSandboxContext with a failed probe: enabled still restricts HOME, pref
   ctx.enabled = true;
   const o = ctx.spawnOverrides();
   assert.equal(o.prefix, null, 'no netns without a verified probe');
-  assert.ok(o.env.HOME.endsWith('sandbox/home'), 'HOME restriction survives degradation');
+  assert.ok(o.env.HOME.replace(/\\/g, '/').endsWith('sandbox/home'), 'HOME restriction survives degradation');
   assert.equal(ctx.capability.ok, false);
 });
 
@@ -186,7 +186,7 @@ test('makeSandboxContext with a failed probe: enabled still restricts HOME, pref
 
 test('runBash + sandbox: HOME lands in the sandbox dir, flags flow, marker env set', { skip: LIVE_CAP.ok ? false : 'namespace sandbox unavailable on this machine' }, async () => {
   const root = tmpRoot();
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   ctx.enabled = true;
   const r = await runBash('printenv HOME', { cwd: os.tmpdir(), sandbox: ctx.spawnOverrides() });
   assert.equal(r.ok, true);
@@ -202,7 +202,7 @@ test('runBash + sandbox: network egress fails fast inside the namespace (network
   // getent can still answer through a host resolver Unix socket, which is not
   // a network path. Probe TCP egress instead: the namespace has no route.
   fs.writeFileSync(path.join(root, 'probe.js'), "const s=require('net').connect(80,'1.1.1.1');s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(2),2000);");
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   ctx.enabled = true;
   const t0 = Date.now();
   const r = await runBash('node probe.js', { cwd: root, sandbox: ctx.spawnOverrides(), timeoutMs: 30000 });
@@ -212,7 +212,7 @@ test('runBash + sandbox: network egress fails fast inside the namespace (network
 
 test('runBash + sandbox: local work still runs — node executes, files map to the real user', { skip: LIVE_CAP.ok ? false : 'namespace sandbox unavailable on this machine' }, async () => {
   const root = tmpRoot();
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   ctx.enabled = true;
   const r = await runBash('node --version', { cwd: os.tmpdir(), sandbox: ctx.spawnOverrides() });
   assert.equal(r.ok, true);
@@ -234,7 +234,7 @@ test('runBash without sandbox: no sandboxed flag, byte-stable result shape', asy
 });
 
 test('runBash + sandbox: the policy blocklist still runs FIRST — sandbox never widens anything', async () => {
-  const ctx = makeSandboxContext(tmpRoot(), { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(tmpRoot(), { platform: 'linux', probe: () => ({ status: 0 }) });
   ctx.enabled = true;
   const r = await runBash('echo $HOME', { cwd: os.tmpdir(), sandbox: ctx.spawnOverrides() });
   assert.equal(r.blocked, true, 'command substitution stays blocked under sandbox');
@@ -246,7 +246,7 @@ test('runBash + sandbox: the policy blocklist still runs FIRST — sandbox never
 test('bash tool description is LIVE: toggling sandbox.enabled rewrites the very next prompt', () => {
   const root = tmpRoot();
   const scope = new LocalScope(root);
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   const tools = buildLocalTools({ scope, sandbox: ctx });
   const bash = tools.find((t) => t.name === 'bash');
   const base = bash.description;
@@ -261,7 +261,7 @@ test('bash tool description is LIVE: toggling sandbox.enabled rewrites the very 
 test('bash tool run: observation carries the sandbox tag only when the sandbox bound', { skip: LIVE_CAP.ok ? false : 'namespace sandbox unavailable on this machine' }, async () => {
   const root = tmpRoot();
   const scope = new LocalScope(root);
-  const ctx = makeSandboxContext(root, { probe: () => ({ status: 0 }) });
+  const ctx = makeSandboxContext(root, { platform: 'linux', probe: () => ({ status: 0 }) });
   const tools = buildLocalTools({ scope, sandbox: ctx });
   const bash = tools.find((t) => t.name === 'bash');
 

@@ -1,0 +1,3 @@
+# Keep the working tree LF on every platform: the tests assert on source
+# text and on generated output, and CRLF checkouts break both.
+* text=auto eol=lf

@@ -83,7 +83,7 @@ test('savePlan + listPlans: writes under .buddy/plans, newest first', () => {
   const root = tmpRoot();
   const p1 = savePlan(root, { task: 'add plan mode', plan: '## Steps\n1. research\n2. implement' });
   const p2 = savePlan(root, { task: 'second plan', plan: '## Steps\n1. other' });
-  assert.ok(p1.includes(PLANS_DIR));
+  assert.ok(p1.replace(/\\/g, '/').includes(PLANS_DIR));
   assert.ok(path.basename(p1).endsWith('add-plan-mode.md'));
   const body = fs.readFileSync(p1, 'utf8');
   assert.match(body, /# Plan — add plan mode/);

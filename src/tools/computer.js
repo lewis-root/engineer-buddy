@@ -149,7 +149,7 @@ async function pressKeys(combo) {
   await sh('xdotool', ['key', '--', [...mods.map((m) => (m === 'option' ? 'alt' : m === 'command' ? 'super' : m)), key].join('+')]);
 }
 
-export function buildComputerTool({ scope } = {}) {
+export function buildComputerTool({ scope, display = hasDisplay } = {}) {
   return {
     name: 'computer',
     description:
@@ -183,7 +183,7 @@ export function buildComputerTool({ scope } = {}) {
         combo = parseCombo(a?.keys);
         if (!combo) return `ERROR: bad keys "${truncate(String(a?.keys || ''), 40)}" — use mod+key combos like ctrl+s, ctrl+shift+t, enter, cmd+c`;
       }
-      if (!hasDisplay()) {
+      if (!display()) {
         return `ERROR: no display server — computer use needs a real desktop session (DISPLAY/WAYLAND_DISPLAY on Linux; on macOS/Windows check the terminal has screen + accessibility permissions). The browser tool works headless in the meantime.`;
       }
       try {

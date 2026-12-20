@@ -97,7 +97,7 @@ test('watcher: real events arrive with relative paths; .buddy and .git are exclu
     fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'ref');
     assert.ok(await waitFor(() => w.stats.eventsSeen >= 2), 'events arrived');
     const d = w.drain();
-    const paths = d.rows.map((r) => r.path);
+    const paths = d.rows.map((r) => String(r.path).replace(/\\/g, '/'));
     assert.ok(paths.some((p) => p === 'src/app.js'), `the workspace file is a relative row (got ${paths.join(', ')})`);
     assert.ok(!paths.some((p) => p.startsWith('.buddy')), 'the state dir is never watched');
     assert.ok(!paths.some((p) => p.startsWith('.git')), 'git internals are never watched');

@@ -4,12 +4,23 @@ import { execFileSync } from 'node:child_process';
 import { isSecretPath } from '../tools/local.js';
 import { isAgentDeniedPath } from '../harness/scaffold.js';
 
+/** Git reports --show-toplevel with POSIX separators and sometimes an 8.3
+ *  short name; fs.realpathSync returns the native long form. Compare canonical
+ *  paths so the root check holds on every platform. */
+const canonical = (p) => {
+  try { return fs.realpathSync.native(p); } catch { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }
+};
+const samePath = (a, b) => {
+  const norm = (p) => { const r = canonical(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  return norm(a) === norm(b);
+};
+
 function git(root, args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 export function requireCleanGit(root) {
   const top = fs.realpathSync(git(root, ['rev-parse', '--show-toplevel']).trim());
-  if (top !== fs.realpathSync(root)) throw new Error('workspace must be the git repository root');
+  if (!samePath(top, root)) throw new Error('workspace must be the git repository root');
   if (git(root, ['status', '--porcelain', '--untracked-files=all']).trim()) throw new Error('supervisor requires a clean git checkout');
 }
 export function collectEvidence(root) {

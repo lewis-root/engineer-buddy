@@ -21,10 +21,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 
-const ENTRY = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'index.js');
+const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
 
 const cli = (args) => spawnSync(process.execPath, [ENTRY, ...args], {
   encoding: 'utf8', timeout: 30000, cwd: os.tmpdir(), // tmp cwd: a stray scaffold can never touch the repo

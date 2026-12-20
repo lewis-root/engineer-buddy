@@ -39,7 +39,7 @@ function normalizeRel(p) {
   const s = String(p || '').trim().replace(/\\/g, '/');
   if (!s || s === '.') return null;
   try {
-    const rel = path.relative('.', path.resolve(s));
+    const rel = path.relative('.', path.resolve(s)).split(path.sep).join('/');
     return rel && rel !== '.' ? rel : null;
   } catch {
     return s;

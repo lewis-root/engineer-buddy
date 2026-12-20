@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
   parseExperienceMd, tokenize, buildExperienceIndex, scoreTask,
@@ -32,7 +33,7 @@ import {
 import { recentLessons } from '../src/learn.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'v052-'));
-const ENTRY = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'index.js');
+const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
 
 const FIXTURE = [
   '# Experience — lessons carried across tasks (Harness² experience library)',

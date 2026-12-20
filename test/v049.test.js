@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
   oneLine, scheduleText, parseCron, nextCronFire, buildGoal, normalizeGoal,
@@ -28,7 +29,7 @@ import {
 } from '../src/goals.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'v049-'));
-const ENTRY = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'index.js');
+const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
 const UTC = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h, mi, 0, 0);
 const deadPid = () => spawnSync(process.execPath, ['-e', 'process.exit(0)']).pid;
 // Snowflake ids share their high-order time digits (36^2 ms ≈ 1.3 s) — a

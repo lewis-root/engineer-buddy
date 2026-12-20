@@ -8,6 +8,17 @@ import { runDepAudit } from '../src/skills/dep-auditor.js';
 import { loadConfig } from '../src/config.js';
 import { LocalRepo } from '../src/tools/repo.js';
 
+/** Plant a fake `npm` on PATH. Windows resolves npm.cmd via PATHEXT and cannot
+ *  execute a POSIX script, so the shim has to match the host. */
+function plantFakeNpm(binDir, fixture) {
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(binDir, 'npm.cmd'), `@echo off\r\ntype "${fixture}"\r\n`);
+  } else {
+    fs.writeFileSync(path.join(binDir, 'npm'), `#!/bin/sh\ncat "${fixture}"\n`, { mode: 0o755 });
+  }
+}
+
+
 const cfg = loadConfig();
 
 const NPM8_AUDIT = JSON.stringify({
@@ -89,11 +100,7 @@ test('runDepAudit: findings → brain triage → single tracking issue (create)'
   // Stub the shell layer by planting a fake npm on PATH.
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir);
-  fs.writeFileSync(
-    path.join(binDir, 'npm'),
-    `#!/bin/sh\ncat "${path.join(dir, 'audit-fixture.json')}"\n`,
-    { mode: 0o755 }
-  );
+  plantFakeNpm(binDir, path.join(dir, 'audit-fixture.json'));
 
   const calls = { issues: [], comments: [] };
   const github = {
@@ -120,7 +127,7 @@ test('runDepAudit: findings → brain triage → single tracking issue (create)'
 
   // runCommand scrubs env but keeps PATH; prepend our fake npm bin.
   const oldPath = process.env.PATH;
-  process.env.PATH = `${binDir}:${oldPath}`;
+  process.env.PATH = `${binDir}${path.delimiter}${oldPath}`;
   try {
     const r = await runDepAudit({ repoSlug: 'me/demo', github, router, repoDir: new LocalRepo(dir), config: cfg, logFn: () => {} });
     assert.equal(r.ok, true);
@@ -140,7 +147,7 @@ test('runDepAudit: existing tracking issue gets updated, not spammed', async () 
   fs.writeFileSync(path.join(dir, 'audit-fixture.json'), NPM8_AUDIT);
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir);
-  fs.writeFileSync(path.join(binDir, 'npm'), `#!/bin/sh\ncat "${path.join(dir, 'audit-fixture.json')}"\n`, { mode: 0o755 });
+  plantFakeNpm(binDir, path.join(dir, 'audit-fixture.json'));
 
   const calls = { issues: [], comments: [] };
   const github = {
@@ -158,7 +165,7 @@ test('runDepAudit: existing tracking issue gets updated, not spammed', async () 
   const router = { chat: async () => { throw new Error('triage failed — should degrade to raw list'); } };
 
   const oldPath = process.env.PATH;
-  process.env.PATH = `${binDir}:${oldPath}`;
+  process.env.PATH = `${binDir}${path.delimiter}${oldPath}`;
   try {
     const r = await runDepAudit({ repoSlug: 'me/demo', github, router, repoDir: new LocalRepo(dir), config: cfg, logFn: () => {} });
     assert.equal(r.ok, true);

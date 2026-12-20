@@ -65,7 +65,7 @@ export class RepoEditor {
 
   _policyCheck(rel) {
     const p = String(rel || '');
-    if (!p || p.startsWith('/') || p.includes('..')) {
+    if (!p || path.isAbsolute(p) || p.includes('..')) {
       throw new BuddyError(`edit: unsafe path "${p}"`, { code: 'UNSAFE_PATH' });
     }
     if (this.denyPaths.some((g) => globMatches(g, p))) {

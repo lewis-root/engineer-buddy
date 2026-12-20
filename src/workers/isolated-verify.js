@@ -7,6 +7,18 @@ import { isSecretPath } from '../tools/local.js';
 import { isAgentDeniedPath } from '../harness/scaffold.js';
 
 const MAX_FILES = 20000, MAX_FILE = 20 * 1024 * 1024, MAX_TOTAL = 256 * 1024 * 1024;
+const HAS_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number';
+
+/** Git reports --show-toplevel with POSIX separators and sometimes an 8.3
+ *  short name; fs.realpathSync returns the native long form. Compare canonical
+ *  paths so the root check holds on every platform. */
+const canonical = (p) => {
+  try { return fs.realpathSync.native(p); } catch { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }
+};
+const samePath = (a, b) => {
+  const norm = (p) => { const r = canonical(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  return norm(a) === norm(b);
+};
 
 // Probe before invoking a worker; the real check repeats all namespace setup.
 export function probeOfflineVerification() {
@@ -21,7 +33,7 @@ export function probeOfflineVerification() {
 export function copyVerificationSnapshot(root, dest) {
   const top = fs.realpathSync(root);
   const gitTop = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: top, encoding: 'utf8', timeout: 15000 }).trim();
-  if (fs.realpathSync(gitTop) !== top) throw new Error('verification requires the Git repository root');
+  if (!samePath(gitTop, top)) throw new Error('verification requires the Git repository root');
   const names = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: top, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }).toString('utf8').split('\0').filter(Boolean);
   const unique = [...new Set(names)]; if (unique.length > MAX_FILES) throw new Error('verification snapshot has too many files');
   let total = 0, copied = 0;
@@ -36,7 +48,14 @@ export function copyVerificationSnapshot(root, dest) {
     }
     if (parent === null) continue; // deleted tracked file
     const source = path.join(parent, parts.at(-1)); let fd;
-    try { fd = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
+    // Windows has no O_NOFOLLOW, so the flag alone would silently follow a
+    // link out of the tree. Refuse the link explicitly instead. (A writer can
+    // still swap the file between lstat and open there; POSIX closes that.)
+    if (!HAS_NOFOLLOW) {
+      let lst; try { lst = fs.lstatSync(source); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      if (lst.isSymbolicLink()) throw new Error(`verification snapshot contains symlink: ${JSON.stringify(name)}`);
+    }
+    try { fd = fs.openSync(source, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)); }
     catch (e) { if (e.code === 'ENOENT') continue; throw new Error(`cannot safely read verification file ${JSON.stringify(name)}: ${e.code || 'error'}`); }
     try {
       const st = fs.fstatSync(fd);

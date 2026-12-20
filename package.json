@@ -10,9 +10,9 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --import ./test/setup.mjs --test --test-concurrency=4",
+    "test": "node --import ./test/setup.mjs --test \"test/**/*.test.js\" --test-concurrency=4",
     "doctor": "node src/index.js doctor",
-    "test:ci": "node --import ./test/setup.mjs --test --test-concurrency=4 --test-force-exit --test-timeout=120000"
+    "test:ci": "node --import ./test/setup.mjs --test \"test/**/*.test.js\" --test-concurrency=4 --test-force-exit --test-timeout=120000"
   },
   "keywords": [
     "ai-agent",

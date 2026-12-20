@@ -87,7 +87,7 @@ export class GitWorktree {
 
   /** Stage and commit only the agent's recorded files; never sweep the tree. */
   async commitFiles(files, message) {
-    if (!Array.isArray(files) || !files.length || files.some((f) => typeof f !== 'string' || !f || f.startsWith('/') || f.split(/[\\/]/).includes('..'))) {
+    if (!Array.isArray(files) || !files.length || files.some((f) => typeof f !== 'string' || !f || path.isAbsolute(f) || f.split(/[\\/]/).includes('..'))) {
       throw new BuddyError('git commit: invalid or empty file list', { code: 'BAD_PATH' });
     }
     const staged = await this._git(['diff', '--cached', '--name-only', '-z']);

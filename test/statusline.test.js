@@ -37,8 +37,9 @@ test('statusline: script runs with a clean env and a timeout', () => {
     },
   });
   assert.equal(out, 'main');
-  assert.equal(seen.cmd, '/bin/sh');
-  assert.deepEqual(seen.args, ['-c', 'git branch --show-current']);
+  const win = process.platform === 'win32';
+  assert.equal(seen.cmd, win ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh');
+  assert.deepEqual(seen.args, win ? ['/d', '/s', '/c', 'git branch --show-current'] : ['-c', 'git branch --show-current']);
   assert.equal(seen.opts.timeout, 2000);
   assert.equal(seen.opts.env.BUDDY_BRANCH, 'main');
   assert.equal(seen.opts.env.BUDDY_GATEWAY, 'kilo');
