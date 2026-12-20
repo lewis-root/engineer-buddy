@@ -219,7 +219,7 @@ open for two reasons that are both the compiler's:
 
 #### What was proved, and how the result was checked
 
-Eight functions now carry `#[never_panics]`, which the prover checks rather
+Eleven functions now carry `#[never_panics]`, which the prover checks rather
 than trusts:
 
 | claim | where | result |
@@ -231,6 +231,9 @@ than trusts:
 | `is_ident` never panics | `rattle/src/policy.rt` | proved |
 | `estimate_tokens` never panics | `rattle/src/tokens.rt` | proved, after the prover rejected the first version |
 | `message` never panics | `rattle/src/paths.rt` | proved |
+| `is_parent` never panics | `rattle/src/paths.rt` | proved: a `match` on the segment |
+| `adds_nothing` never panics | `rattle/src/paths.rt` | proved: the same |
+| `fold_pieces` never panics | `rattle/src/paths.rt` | proved: `pop` and `push` on a `Vec` |
 | `resolve_in_root` never panics | `rattle/src/paths.rt` | proved: no hostile path reaches an unwrap or a slice bound |
 | `fold_pieces` keeps only names | `rattle/src/paths.rt` | proved: every piece of the joined path satisfies `specs.IsName`, so a resolved path cannot leave its root |
 
