@@ -61,18 +61,20 @@ benchmark of a bootstrapping compiler is not a benchmark of the language.**
 Same sources, four builders, one table:
 
 - **Rattle's codegen is within 1.1x to 1.45x of `rustc -O` on the same code.**
-  Protocol parsing 9.99 ms against 8.90 ms, policy 2.04 against 1.60, glob 0.69
-  against 0.57, diff 1.23 against 0.85. That gap is real but small, and it is
+  Protocol parsing 10.09 ms against 8.98 ms, policy 2.10 against 1.59, glob 0.70
+  against 0.56, diff 1.21 against 0.87. That gap is real but small, and it is
   the compiler's, not the port's: the two columns are the same files.
 - **Against Node, the Rattle build wins on every compute path**: 2x to 5x
-  faster on parsing, policy, globbing and diffing, and 4.6x faster on the edit
-  tool (697 ms against 3,203 ms) because the port does not re-hash the file on
+  faster on parsing, policy, globbing and diffing, and 5.7x faster on the edit
+  tool (560 ms against 3,199 ms) because the port does not re-hash the file on
   every edit.
-- **Startup is 179x faster** (0.86 ms against 155 ms) and **peak RSS is 35x
-  smaller** (2.2 MB against 76 MB). These are the compiled-binary effects, and
-  they hold for either compiler.
-- **I/O-bound work is at parity.** File write+read 15.5 ms against 16.7 ms,
-  shell spawn 6.59 against 6.56: the syscalls cost what they cost.
+- **Startup is two orders of magnitude faster** — 133x on this run (1.12 ms
+  against 149 ms), and 179x on an idle host (0.86 ms against 155 ms), the
+  native median moving with the load — and **peak RSS is 35x smaller** (2.2 MB
+  against 76 MB). These are the compiled-binary effects, and they hold for
+  either compiler.
+- **I/O-bound work is at parity.** File write+read 15.1 ms against 16.7 ms,
+  shell spawn 6.57 against 6.85: the syscalls cost what they cost.
 - **Load matters more than any of this.** The same binary measured 9.99 ms for
   protocol parsing on an idle host and 18.79 ms at load average 3.5. Compare
   columns, never absolutes across runs.
