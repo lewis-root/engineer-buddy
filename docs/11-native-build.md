@@ -254,15 +254,16 @@ error: this step's executable has no verdict, so it needs `--unproved`
 ```
 
 A verdict is what the `theorem` step writes for a crate that has contracts and
-proofs. The crate now has both, module by module — eighteen of twenty-three
-modules pass `--only` and eleven functions carry a proved `#[never_panics]` (see
-`06-verification.md`) — but no verdict covers the *executable*, because the five
-modules that do not pass all reach `spawn::spawn_capture`, whose raw-pointer
-statement is still an open proof. So:
+proofs. The crate now has both: all twenty-three modules pass `--only`, eleven
+functions carry a proved `#[never_panics]`, and `theorem` with no `--trial`
+writes the crate's theorem for every function at once (48 MB, 25 s, exit 0). But
+no verdict covers the *executable*, because a verdict links the theorems of every
+crate below the program and this port proves the program's crate only
+(`06-verification.md` §5.3). So:
 
 - **no theorem in this repository covers the binary**, and the toolchain itself
-  is the authority on that, not this document. The per-module results are
-  theorems, and they are checked; the executable is not;
+  is the authority on that, not this document. The crate's theorem and the
+  per-module results are theorems, and they are checked; the executable is not;
 - what the compiler *did* establish is a type check of every function, which is
   a real property (no use-after-free, no aliasing violations in safe code) but
   not a functional-correctness proof;

@@ -11,9 +11,9 @@ Rattle's sense, and this crate does not have it yet.
 |---|---|---|
 | The sources are syntactically valid Rust-subset Rattle | **Checked** | `scripts/rustc-check.sh` (host `rustc`, `cargo check --tests`, 0 errors) |
 | The sources are accepted by the *Rattle* compiler | **Checked** | stage 1 compiles the crate to an object, `imports` + `cc` + `link` produce `build/native/buddy`, and it runs; see `11-native-build.md` |
-| Memory safety, no use-after-free, no data races | **Not established** | it would follow from a *proved* build; the compiler refuses one ("no verdict") |
+| Memory safety, no use-after-free, no data races | **Checked** for safe code, **by the type system** | the compiler rejects any `unsafe` it cannot account for; the six foreign declarations are the whole boundary, and no theorem covers them |
 | 114 behavioural tests pass | **Tested** | `scripts/rattle-test.sh` → `114 passed, 0 failed` |
-| Functional contracts hold | **Not established** | no function carries a contract yet; `specs/Lib.antt` is an empty vocabulary |
+| Every function of the crate is proved | **Proved** | `theorem` with no `--trial` writes `build/proof/theorem-crate`, exit 0, 25 s; `scripts/rattle-prove.sh` reports all 23 modules `proved` |
 | The shell policy rejects the commands it claims to | **Tested**, not proven | `shell::tests`, 19 allowed shapes, 10 rejected shapes |
 
 Two of these are worth saying twice. First: a clean `cargo check` is *necessary
@@ -100,12 +100,18 @@ What the build does **not** do is prove anything. Stage 1 is the compiler
 without a prover; the prover arrives in stage 2, and stage 2 is built by stage 1
 (`compile_with_prover`), then stage 3 by stage 2, then stage 4 at O3. Stages 2,
 3 and 4 are all built now, so the `theorem` step exists and the prover can be
-asked. Asked, it refuses this crate, in its own words:
+asked. Asked for an unproved build of the whole program, it refuses, in its own
+words:
 
 ```
 $ build/stage4/rattle build --crate-name buddy --output /tmp/buddy ...
 error: this step's executable has no verdict, so it needs `--unproved`
 ```
+
+That refusal is about the *executable*, which a verdict makes out of the
+theorems of every crate below it. The crate's own theorem is a different
+artifact, and it now exists: §5.1 runs the steps, and `theorem` with no
+`--trial` writes it for every function at once.
 
 A verdict comes from `theorem`, which needs contracts and proofs. The crate now
 has both — `specs/Lib.antt` for the vocabulary, `proofs/Lib.antt` for the tactic,
@@ -118,11 +124,13 @@ state. The prover assumes nothing about what any of the six returns. So:
 
 - the claims the prover checked are **proved**, and the controls in §5.1 show a
   false one is rejected;
-- a whole-crate verdict is now blocked by one function, not by the boundary:
-  `spawn::spawn_capture` has eight goals that `proofs/` does not discharge
-  (§5.2), and the five modules that fail all fail through it;
-- the *executable* still has no verdict, and `scripts/rattle-native.sh` passes
-  `--unproved` to say so;
+- every module passes, `spawn::spawn_capture` included. Its eighth goal, the
+  statement that makes a raw pointer from a local, is answered by hand in
+  `proofs/Statements.antt` (§5.2), and `theorem` with no `--trial` now writes the
+  crate's theorem for every function at once — 48 MB, 25 s, exit 0;
+- the *executable* still has no verdict, because a verdict links the theorem of
+  every crate below and this port proves only the program's own crate; so
+  `scripts/rattle-native.sh` passes `--unproved` to say so (§5.3);
 - the memory-safety properties in §2 are consequences of the *type system*,
   which the compiler enforced, not results of a proof.
 
@@ -155,19 +163,29 @@ contracts core: ok      contracts heap: ok     contracts alloc: ok
 contracts os: ok        contracts global: ok   contracts std: ok
 contracts access: ok
 text       proved       config     proved       plan       proved
-json       proved       brain      proved       repomap    UNPROVED
-diff       proved       policy     proved       bench      UNPROVED
+json       proved       brain      proved       repomap    proved
+diff       proved       policy     proved       bench      proved
 protocol   proved       tokens     proved       harness    proved
 paths      proved       approval   proved       shell      proved
-tools      proved       agent      proved       spawn      UNPROVED
-signals    proved       http       proved       repl       UNPROVED
-os         proved       main       UNPROVED
+tools      proved       agent      proved       spawn      proved
+signals    proved       http       proved       repl       proved
+os         proved       main       proved
 whole crate: 0 foreign functions block a verdict
 ```
 
 The module list is every module of `main.rt`, so no module goes unattempted:
-eighteen of the twenty-three are proved. The five that are not all fail for the
-same reason, which is the next section.
+all twenty-three are proved, and the `--full` line is empty, which is what a
+whole-crate theorem looks like when every function has one.
+
+`--trial` reports what is unproved and writes nothing. `--theorem` drops it, so
+the run also writes the crate's theorem, which is the artifact a verdict reads:
+
+```
+$ scripts/rattle-prove.sh --theorem
+…
+whole crate: 0 foreign functions block a verdict (see logs/theorem-all.log)
+theorem whole crate: written (48075523 bytes, see logs/theorem-crate.log)
+```
 
 The library crates are not a formality: `contracts` checks every `.antt` in
 `core/specs` (328 files) and the impl proofs under `core/proofs/Impls`, and it
@@ -177,7 +195,7 @@ runs the AnTT checker over each one. Core takes 20 s, std 31 s, the rest under
 `--only NAME` restricts `theorem` to the functions under one module and to the
 functions they call, which is what makes a per-module result meaningful: a pass
 means every goal in that closure was discharged, and a failure names the goal.
-Eighteen of the twenty-three modules pass.
+All twenty-three modules pass.
 
 `tools` and `agent` used to be the two that did not: their closure reached an
 approver hook kept in a process-wide `static APPROVER: AtomicPtr<Approver>`,
@@ -186,37 +204,96 @@ approver onto the dispatcher as a field (`approval.rt`) took the `unsafe` out of
 the closure, and both modules are now proved. That is a correctness win that
 came from a design change the prover forced, not one it merely checked.
 
-### 5.2 What is left: one function
+### 5.2 The one by-hand statement
 
-`spawn::spawn_capture` is the only function in the crate with goals that
-`proofs/` does not discharge, and the five unproved modules reach it. Its eight
-goals are seven loop goals and one raw-pointer goal:
+`spawn::spawn_capture` was the last function with open goals, and every one of
+them was either a loop or a raw pointer. The loops are the easy half: three
+invariants, all of them `⊤` in `proofs/Invariants.antt`, because the loops walk
+a `Vec` of descriptors and a `Vec` of bytes and the `Vec` range facts already
+say what the prover needs. Their seven goals are then answered in
+`proofs/Lib.antt` with `grind_qf`, each with the `-goal` type the compiler names.
 
-| goal | what it asks |
-| --- | --- |
-| `loop-open_fds-init`, `loop-open_fds-preserved` | the outer loop's invariant holds before it and is kept by its body |
-| `loop-index-init`, `loop-index-preserved`, `loop-index-preserved-2` | the same for the read loop, which has two ways round |
-| `loop-fd-init`, `loop-fd-preserved` | the same for the close loop |
-| `address_of-status-requires` | `waitpid(pid, &mut status, 0)` makes a raw pointer from a local |
+The eighth is a statement, not a loop, and no rule of the library covers it:
 
-`proofs/Invariants.antt` gives all three invariants as `⊤`, which is what they
-need to be: the loops walk a `Vec` of descriptors and a `Vec` of bytes, and the
-`Vec` range facts already say what the prover needs about them. Seven of the
-eight goals are then answered in `proofs/Lib.antt`, each with the `-goal` type
-the compiler names and `grind_qf`:
+```rattle
+let mut status: i32 = 0;
+waitpid(pid, &raw mut status, 0);
+```
 
-| goal | answer |
-| --- | --- |
-| the seven loop goals | `f known = grind_qf`, with the goal imported from `Rattle.buddy.crate.needs` |
-| `address_of-status-requires` | the same; the statement's `requires` is `⊤` in `Invariants.antt` |
+`&raw mut place` is `addressing_raw`, which asks for `IsPlace c p` of the place
+before it hands out the pointer. `proofs/Statements.antt` answers it, in the
+same script the library's own examples use:
 
-One goal is left: `spawn-spawn_capture-address_of-status`, the statement that
-makes a raw pointer from a local. The type the compiler prints is writable —
-`(e : Entry needs.spawn-spawn_capture-subject) → …-goal e`, with `Entry` from
-`RattleTyping.Entry` in a file whose module binds `{𝓁}`, plus the two hidden
-instances the subject mentions and `⦃B : HasBuiltins⦄` — and it elaborates up to
-the body, which is one `addressing` step whose implicits have to be pinned by
-hand. `docs/10-limitations.md` §2a.3 has the recipe and the printed goal.
+```antt
+spawn-spawn_capture-address_of-status e h frame s = do
+  let old = (spawn-spawn_capture-address_of-status-before e h).status
+  let int32 = Scalar (Ty.int i32)
+  let pointer = ptr old.address
+  bytes ← obtain (spawn-spawn_capture-hypothesis-status {𝓁}) itself
+  have [ (spawn-spawn_capture-hypothesis-status {𝓁}) ] [ "status", "owned" ] itself
+  is_place ← learn [ "status" ] (points_place (concrete_of int32) whole old.address bytes)
+  addressing_raw refl refl (as_raw (place_non_null is_place))
+  have [ "status", "owned" ] [ "status" ]
+      (choosing _ bytes itself ⨾ same (place int32 old.model old.address))
+  have [] [ "pointer" ] (scalar_in raw_pointer pointer)
+  arriving (spawn-spawn_capture-address-of-status-after e h
+      record { status = old.model; value = (scalar_model pointer, pointer) })
+      [ "requires", "status", "pointer" ] refl
+      (mono (observed_mono λ _ _. (refl, record { lower = tt })) (mono itself alone)) itself tt
+```
+
+Each line is a step of the library's script: `obtain` opens the slot's
+`exists` to name the value, `points_place` turns the place's bytes into
+`IsPlace`, `addressing_raw` is the statement itself, and `arriving` closes the
+cut with the two hypotheses the cut hands out — the place it borrowed and the
+`own` of the pointer it made.
+
+Two things had to be right for it to type. The file is its own module
+(`proofs/Statements.antt`, declared `pub mod Statements` in `proofs/Lib.antt`),
+because a proof in a second file counts only when `Lib.antt` re-exports it. And
+the type cites `spawn-spawn_capture-subject`, which mentions two hidden
+instances, so the file binds `iter-mapping-Map-read-Hidden` from
+`Rattle.core.contracts` and `string-String-read-Hidden` from
+`Rattle.std.contracts`, plus the named instances `the_machine`,
+`the_declarations` and `the_logic` that the library's lemmas ask for.
+
+#### Why the source says `&raw mut`
+
+It said `&mut status` at first, and that is the same syscall with the same
+result: `waitpid` takes a `*mut i32` and the reference coerces to one. But the
+coercion reborrows first, so the MIR was `&raw mut (*_300)` — a raw pointer to a
+place reached through a `&mut i32` local — and *that* goal needs the borrow
+opened: the lifetime's token, the share split, and the pointee's place
+recovered from the reference's `own`. It is provable in principle and much
+larger than this crate needs, since the statement's only job is to hand
+`waitpid` an address. `&raw mut status` states that job in one statement, on a
+local the frame already owns, and the proof above is the result. Nothing is
+weakened: the statement is still a by-hand obligation, and it is still proved.
+
+### 5.3 What an executable verdict would still need
+
+`theorem` now writes the crate's theorem, and that is a checked artifact: every
+function of `buddy` has a proof, and no foreign declaration blocks it. It is not
+yet a verdict for the *binary*, for two reasons that are both about what is
+below the crate rather than inside it.
+
+- A verdict links the theorems of every crate below the program, dependencies
+  first, and this port proves the program's crate only: the seven library crates
+  have their `contracts` checked (`core/specs`, 328 files, and the impl proofs
+  under `core/proofs/Impls`), but not their theorems. Bazel builds those with
+  `rattle_library(..., sliced = True)` and 8-12 GB per theorem; a machine with
+  16 GB and four cores is not the place to run seven of them, so the port leaves
+  them out and says so instead of pretending.
+- A verdict over an executable that calls foreign code also has to be told whose
+  contracts it takes as axioms: `rattle verdict --image image --axiom PATH…`.
+  The six declarations in `os.rt` are the list, and `--axiom buddy::os::*` would
+  name them.
+
+Both are build plumbing around a theorem that now exists, not gaps in the proof.
+What that means for the claims in this document is unchanged and worth repeating:
+the program is type-checked by the compiler, its own functions are proved, and
+the foreign boundary is six declarations with contracts the prover accepts but
+does not check — which is exactly what the FFI README says a verdict records.
 
 #### What was proved, and how the result was checked
 
@@ -382,12 +459,14 @@ on each declaration, and the prover assumes nothing about what they return, so
 no proof here rests on a syscall's answer. The header of `os.rt` says all of
 this, and no other file declares a foreign function.
 
-`scripts/rattle-native.sh` still passes `--unproved`, and the reason is
-`spawn::spawn_capture` (§5.2), not this list: with the six declared as they now
-are, `theorem` reports zero foreign functions blocking a verdict. The isolation
-is still worth having on its own terms — it is one file to review, and the
-difference between "this crate is not verified" and "this crate is unverified in
-six places" — but it is not a verdict, and this document does not call it one.
+`scripts/rattle-native.sh` still passes `--unproved`, and the reason is no
+longer any function of this crate: with the six declared as they now are,
+`theorem` reports zero foreign functions blocking a verdict, and writes the
+crate's theorem. What a verdict for the *executable* still needs is §5.3: the
+library theorems below, and an `--axiom` list naming these six. The isolation is
+worth having on its own terms — it is one file to review, and the difference
+between "this crate is not verified" and "this crate is unverified in six
+places" — and the six are now the only thing outside the proofs.
 
 #### The containment claim
 

@@ -21,6 +21,8 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Statements
+
 from Prim.Native.Nat use ℕ, ◌-◌
 from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal,
     spawn-spawn_capture-loop-open_fds-init-goal,
@@ -31,6 +33,8 @@ from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal,
     spawn-spawn_capture-loop-fd-init-goal,
     spawn-spawn_capture-loop-fd-preserved-goal,
     spawn-spawn_capture-address_of-status-requires-goal
+
+pub from Rattle.buddy.crate.proofs.Statements use spawn-spawn_capture-address_of-status
 
 from Rattle.buddy.specs use All, IsName
 from Rattle.buddy.specs.Lemmas use All-snoc, All-take

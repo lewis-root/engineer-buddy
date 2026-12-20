@@ -38,11 +38,14 @@ against 76 MB); it compiles from source in 1.92 s cold, 0.27 s warm. It is also
 twenty-three modules carry theorems the prover checked — `text`, `json`, `diff`,
 `protocol`, `config`, `brain`, `policy`, `tokens`, `paths`, `approval`, `tools`,
 `agent`, `plan`, `harness`, `shell`, `signals`, `http`, `os` — and eleven
-functions carry a proved `#[never_panics]`. The *executable* still has no
-verdict: `os.rt` is an `extern "C"` boundary of six functions, and
-`spawn::spawn_capture` has eight goals the prover will not take, so the compiler
-refuses a proved build with `error: this step's executable has no verdict, so it
-needs --unproved`.
+functions carry a proved `#[never_panics]`. Every function of the crate now has
+a proof: `theorem` writes the whole-crate theorem for all of them at once (48 MB,
+25 s), and one statement — `waitpid(pid, &raw mut status, 0)` — is proved by hand
+in `proofs/Statements.antt`. The *executable* still has no verdict, because a
+verdict links the theorems of the seven crates below as well, and `os.rt`'s six
+`extern "C"` declarations need an `--axiom` list; so a proved build is still
+refused with `error: this step's executable has no verdict, so it needs
+--unproved`.
 `docs/11-native-build.md`, `docs/10-limitations.md` and `docs/08-benchmarks.md`
 state exactly what was measured and what was not.
 

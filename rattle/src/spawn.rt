@@ -172,8 +172,11 @@ pub fn spawn_capture(command: &str, timeout_ms: u64, max_chars: usize) -> Captur
             linux::close(*fd as u32);
         }
 
+        // `&raw mut` rather than `&mut`: the argument is `*mut i32`, and the
+        // coercion would reborrow into a temporary first. One statement, and a
+        // place the proof can name.
         let mut status: i32 = 0;
-        waitpid(pid, &mut status, 0);
+        waitpid(pid, &raw mut status, 0);
 
         Captured {
             code: exit_code(status),

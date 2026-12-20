@@ -12,6 +12,7 @@
 #   scripts/rattle-prove.sh --modules text,json only those modules' theorems
 #   scripts/rattle-prove.sh --below             contracts of the libraries only
 #   scripts/rattle-prove.sh --full              also try the whole-crate theorem
+#   scripts/rattle-prove.sh --theorem           also write it, with no --trial
 #   scripts/rattle-prove.sh --clean             drop the caches and start over
 #
 # Two things have to hold for the steps to run at all, and Bazel normally
@@ -57,6 +58,7 @@ clean=0
 do_below=1
 do_modules=1
 do_full=1
+do_theorem=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -64,6 +66,7 @@ while [ $# -gt 0 ]; do
     --below) do_modules=0; do_full=0 ;;
     --no-full) do_full=0 ;;
     --full) do_full=1 ;;
+    --theorem) do_theorem=1 ;;
     --clean) clean=1 ;;
     --threads) shift; THREADS="$1" ;;
     --compiler) shift; R="$1" ;;
@@ -153,6 +156,7 @@ prove() {
       --spec Lib.antt=buddy/specs/Lib.antt --spec Lemmas.antt=buddy/specs/Lemmas.antt \
       --antt Lib.antt=buddy/proofs/Lib.antt \
       --antt Invariants.antt=buddy/proofs/Invariants.antt \
+      --antt Statements.antt=buddy/proofs/Statements.antt \
       --only "$module" $mode \
       --output "$OUT/theorem-$module" buddy/src/main.rt ) >"$log" 2>&1
 }
@@ -181,10 +185,32 @@ if [ "$do_full" = 1 ]; then
       --spec Lib.antt=buddy/specs/Lib.antt --spec Lemmas.antt=buddy/specs/Lemmas.antt \
       --antt Lib.antt=buddy/proofs/Lib.antt \
       --antt Invariants.antt=buddy/proofs/Invariants.antt \
+      --antt Statements.antt=buddy/proofs/Statements.antt \
       --trial --output "$OUT/theorem-all" buddy/src/main.rt ) >"$OUT/logs/theorem-all.log" 2>&1 || true
   foreign=$(grep -c 'is foreign and unsafe' "$OUT/logs/theorem-all.log" || true)
   printf 'whole crate: %s foreign functions block a verdict (see logs/theorem-all.log)\n' \
     "$foreign" | tee -a "$OUT/summary.txt"
+fi
+
+# `--trial` reports what is unproved and writes nothing. Without it, `theorem`
+# writes the crate's theorem: every function at once, and the artifact a verdict
+# would read.
+if [ "$do_theorem" = 1 ]; then
+  if ( cd "$tree" && "$R" theorem --crate-name buddy --library-crates "$libs" \
+      --logic-hashes "$LOGIC/logic.hashes" "${logic_args[@]}" \
+      --checked-logic "$LOGIC/checked" --threads "$THREADS" \
+      "${theorem_args[@]}" \
+      --spec Lib.antt=buddy/specs/Lib.antt --spec Lemmas.antt=buddy/specs/Lemmas.antt \
+      --antt Lib.antt=buddy/proofs/Lib.antt \
+      --antt Invariants.antt=buddy/proofs/Invariants.antt \
+      --antt Statements.antt=buddy/proofs/Statements.antt \
+      --output "$OUT/theorem-crate" buddy/src/main.rt ) >"$OUT/logs/theorem-crate.log" 2>&1; then
+    printf 'theorem whole crate: written (%s bytes, see logs/theorem-crate.log)\n' \
+      "$(wc -c <"$OUT/theorem-crate")" | tee -a "$OUT/summary.txt"
+  else
+    printf 'theorem whole crate: FAILED (see logs/theorem-crate.log)\n' | tee -a "$OUT/summary.txt"
+    exit 1
+  fi
 fi
 
 echo

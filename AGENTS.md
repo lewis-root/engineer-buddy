@@ -132,15 +132,31 @@ BUDDY_RATTLE_BIN=$(pwd)/build/buddy-rustc node bench/live_tasks.mjs  # live mode
   the `unsafe extern "C"` block, or `requires { ... }`. `rattle/src/os.rt` gives
   `kill` and `signal` `safe` and the other four `requires { ⊤ }`, which took the
   whole-crate report from "6 foreign functions block a verdict" to "0".
-- The one function still withholding a verdict is `spawn::spawn_capture`: eight
-  goals. Seven are answered at the end of `proofs/Lib.antt` with
-  `f known = grind_qf` over the `-goal` type the compiler names, and the eighth
-  (`address_of-status-requires`, `waitpid(pid, &mut status, 0)`) is the by-hand
-  statement `spawn-spawn_capture-address_of-status`. Its type is writable —
-  `RattleTyping.Entry` exports `Entry`, in a file whose module binds `{𝓁}`, with
-  `⦃B : HasBuiltins⦄` and the two hidden instances the subject names — and what
-  is left is the body's `addressing` step. `docs/10-limitations.md` §2a.3 has
-  the recipe and the printed goal.
+- No function withholds a verdict any more: all twenty-three modules pass and
+  `theorem` with no `--trial` writes the whole-crate theorem. `spawn::spawn_capture`
+  had eight goals; the seven loop goals are answered at the end of
+  `proofs/Lib.antt` with `f known = grind_qf` over the `-goal` type the compiler
+  names, and the eighth is the by-hand statement
+  `spawn-spawn_capture-address-of-status`, proved in `proofs/Statements.antt`.
+- A by-hand proof is a *script*, and the library's `&raw mut` examples are the
+  template (`compiler/proving/proof-terms/tests/examples/resources/hands/`):
+  `obtain` the slot's `exists` to name its value, `points_place` to make
+  `IsPlace`, `addressing_raw refl refl (as_raw (place_non_null is_place))` for
+  the statement, `scalar_in` for the new pointer's `own`, `arriving` to close the
+  cut. Four things bite, in order: the file must be its own module (`pub mod
+  Statements` in `proofs/Lib.antt`, then `pub from
+  Rattle.buddy.crate.proofs.Statements use …`); a subject that names hidden
+  instances needs them bound (`iter-mapping-Map-read-Hidden` from
+  `Rattle.core.contracts`, `string-String-read-Hidden` from
+  `Rattle.std.contracts`); the library's lemmas find `the_machine`,
+  `the_declarations` and `the_logic` only when they are imported by name; and a
+  hypothesis name is a `needs` definition that takes `{𝓁}`, so write
+  `obtain (spawn-spawn_capture-hypothesis-status {𝓁}) itself`.
+- Prefer `&raw mut place` over `&mut place` when a raw pointer is what the call
+  wants. The coercion reborrows, so the MIR becomes `&raw mut (*_300)` — a raw
+  pointer to a place behind a reference, whose proof needs the borrow opened.
+  `&raw mut` is one statement on a local the frame owns, and the library has a
+  script for it.
 - `scripts/rattle-prove.sh` runs `theorem` for every module of `main.rt`, so the
   summary leaves none unattempted. `docs/06-verification.md` §5.1 has the
   results, including the overflow the prover found in `tokens::estimate_tokens`.

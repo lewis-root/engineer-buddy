@@ -67,13 +67,13 @@ Three things, stated separately because they are different kinds of gap.
    is not claimed on it or on the dispatcher that calls it. The *decision* the
    gate makes is proved; the *call* to a human is not, and cannot be without a
    contract language for hooks that the compiler does not have.
-3. **`spawn::spawn_capture`'s eight goals.** This is now the one function that
-   withholds a whole-crate verdict, and all five unproved modules reach it.
-   Seven of the eight are answered in `proofs/Lib.antt`, and the eighth is the
-   one that needs a proof by hand.
+3. ~~**`spawn::spawn_capture`'s eight goals.**~~ — **closed.** All eight are
+   answered, so all twenty-three modules and the whole-crate theorem pass. What
+   it took is worth recording, because it is the shape any future by-hand
+   statement will have.
 
-   *The seven loop goals are answered.* `proofs/Invariants.antt` gives all three
-   loops `λ _. ⊤`, which is all they need, and each goal then follows from the
+   *The seven loop goals.* `proofs/Invariants.antt` gives all three loops
+   `λ _. ⊤`, which is all they need, and each goal then follows from the
    `-goal` type the compiler names:
 
    ```antt
@@ -82,58 +82,45 @@ Three things, stated separately because they are different kinds of gap.
    spawn-spawn_capture-loop-open_fds-init known = grind_qf
    ```
 
-   The earlier attempt failed for a mundane reason, not a semantic one: the
-   `from` line has to stand at the top of the file, above every declaration, so
-   the import has to join the `Rattle.buddy.crate.needs` line already there
-   rather than sit beside the definitions it serves. With that, the seven pass,
-   and so does `spawn-spawn_capture-address_of-status-requires`, whose statement
+   The import has to stand at the top of the file, above every declaration, so
+   it joins the `Rattle.buddy.crate.needs` line already there rather than sitting
+   beside the definitions it serves. With that, the seven pass, and so does
+   `spawn-spawn_capture-address_of-status-requires`, whose statement
    `Invariants.antt` gives `requires = λ _. ⊤`.
 
-   *The eighth is a statement proof, and it is writable.* `waitpid(pid, &mut
-   status, 0)` turns a local into a raw pointer, which no rule covers, so the
-   compiler asks for the statement's own proof. It prints the type as
-   `(e : Entry spawn-spawn_capture-subject) → …-goal e`, and the type is real:
+   *The eighth is a statement proof.* `waitpid(pid, &raw mut status, 0)` turns a
+   local into a raw pointer, which no rule covers, so the compiler asks for the
+   statement's own proof. `proofs/Statements.antt` is that proof, and the recipe
+   has five parts:
 
-   ```antt
-   from RattleGenerated.Prelude use ThisTarget, [], ◌∷◌, ◌≡◌
-   mod Statements {𝓁} ⦃this_target : ThisTarget⦄ where
-   from RattleTyping.Entry {𝓁} use Entry
-   from RattleOwnership.Builtin {𝓁} use HasBuiltins
-   ...
-   mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄
-       ⦃the-iter-mapping-Map-read : iter-mapping-Map-read-Hidden⦄
-       ⦃the-string-String-read : string-String-read-Hidden⦄ where
-     pub spawn-spawn_capture-address_of-status :
-         (e : Entry needs.spawn-spawn_capture-subject)
-           → needs.spawn-spawn_capture-address_of-status-goal e
-   ```
+   - the file is its own module, so `proofs/Lib.antt` declares `pub mod
+     Statements` and re-exports the proof with `pub from
+     Rattle.buddy.crate.proofs.Statements use …` — a proof in a second file
+     counts only when `Lib.antt` exports it;
+   - the type cites `spawn-spawn_capture-subject`, which mentions two hidden
+     instances, so the file binds `iter-mapping-Map-read-Hidden` (from
+     `Rattle.core.contracts`) and `string-String-read-Hidden` (from
+     `Rattle.std.contracts`);
+   - the library's lemmas want instances by name, so the file imports
+     `the_machine`, `the_declarations`, `the_lifetimes` and `the_notes` from
+     `RattleOwnership.Setting` and `the_logic` from `RattleSpecs.Contract`;
+   - a hypothesis name is a definition in `needs`, not a string literal, and it
+     takes the module's level: `obtain (spawn-spawn_capture-hypothesis-status
+     {𝓁}) itself`, in parentheses, because a level argument must follow the name
+     it instantiates;
+   - the body is the library's own script for `&raw mut`: `obtain` names the
+     slot's value, `points_place` makes `IsPlace` from it, `addressing_raw` is
+     the statement, `scalar_in` states the new pointer's `own`, and `arriving`
+     closes the cut. §5.2 of `06-verification.md` has the script in full.
 
-   and `proofs/Lib.antt` must re-export it (`pub from
-   Rattle.buddy.crate.proofs.Statements use …`), because a proof in a second
-   file counts only when `Lib.antt` exports it. The module needs its own file:
-   a `mod` block cannot share one. All of that elaborates. What is left is the
-   body: the goal is
-
-   ```
-   Proof (executing … (activation (typing_of e)))
-     (("requires", …) ∷ (…-hypothesis-value-2, holds …) ∷ ("alive", …) ∷ …)
-     (locals …)
-     (about (to_run (assign 299 (address_of (deref (copy 300) (int i32))))) …)
-   ```
-
-   one `assign (address_of …)` step, which the library proves with `addressing`
-   from `RattleSep.Statements.Effects` and `points_place` from
-   `RattleSep.Places.Laws`. `addressing` needs `⦃M = the_machine⦄`, `⦃D =
-   the_declarations⦄` and `⦃L = the_logic⦄` spelled out, and its first argument
-   is a four-part path that `refl` fills only once `points_place`'s four
-   arguments are pinned; with them left as `_`, elaboration stops with
-   unsolved implicits. That is where the work stops, and it is an unfinished
-   proof, not an unwritable one.
-
-   Until it is finished the honest statement is "eighteen of twenty-three
-   modules proved, and one function blocks the rest".
-
-   modules proved, and one function blocks the rest".
+   *The source says `&raw mut status`.* It said `&mut status`, and that is the
+   same syscall, but the coercion reborrows into a temporary, so the MIR was
+   `&raw mut (*_300)` — a raw pointer to a place reached through a `&mut i32`
+   local. That goal needs the borrow opened (the lifetime's token, the share
+   split, the pointee's place recovered from the reference's `own`): provable,
+   and far more than a statement whose only job is to hand `waitpid` an address
+   should cost. `&raw mut` states the job in one statement on a local the frame
+   owns. The statement is still a by-hand obligation, and it is still proved.
 
 ## 3. Tool coverage
 
@@ -209,12 +196,13 @@ reference pass reads every file twice and buys a hint, not a truth.
    `scripts/rattle-test.sh` runs all 114 as Rattle's own machine code, one
    process per test, and they pass. The `rustc` mirror agrees where `cargo` is
    available.
-3. ~~Write contracts and proofs so the crate can have a verdict~~ — the six
-   foreign functions no longer block one, and eighteen of twenty-three modules
-   prove. What is left is the by-hand statement for `&mut status` in
-   `spawn::spawn_capture` (§2a.3): the type is written and elaborates, and the
-   body needs `addressing` with its implicits pinned. Second, move the pointer
-   obligations of the four `requires { ⊤ }` calls into their signatures.
+3. ~~Write contracts and proofs so the crate can have a verdict~~ — done for the
+   crate: all twenty-three modules prove and `theorem` writes the whole-crate
+   theorem (48 MB, 25 s). What is left is the *executable's* verdict, which is
+   build plumbing rather than proof: the seven library theorems below the crate,
+   and an `--axiom` list for the six foreign declarations
+   (`06-verification.md` §5.3). Second, move the pointer obligations of the four
+   `requires { ⊤ }` calls into their signatures.
 4. Add the functional contracts in `03-design.md` §4 one at a time, with their
    proofs, starting with `tools::resolve_in_root` and `policy::decide`.
 5. Add TLS through FFI (or ship the proxy recipe) so the default gateways work.

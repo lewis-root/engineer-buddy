@@ -111,18 +111,17 @@ the diff, the repo map — and that is where verification effort belongs.
 
 | Component | What could be proved | State |
 |---|---|---|
-| `policy::decide` | a denied tool never runs; a read never asks | contracts written, not checked: the crate has no verdict |
+| `policy::decide` | a denied tool never runs; a read never asks | contracts written and the module proved; the *executable* has no verdict yet (`06-verification.md` §5.3) |
 | `protocol::extract_json` | on the corpus, the parsed shape matches the intent | unproved tests only |
 | `diff::apply_hunks` | applying a parsed patch to its source yields the target | unproved tests only |
 | `repomap` ranking | order is total and stable | unproved tests only |
 | everything else | nothing claimed | — |
 
-No theorem in this repository has been checked by the Rattle prover. The
-contracts are written; the prover exists (stage 2 and up are built, see
-`11-native-build.md`), and asked to produce a proved executable it refuses:
-`error: this step's executable has no verdict, so it needs --unproved`. A
-verdict needs contracts the prover can discharge and proofs in `proofs/Lib.antt`
-for each goal, and the six `extern "C"` declarations in `os.rt` mean no theorem
-covers the executable even when every pure module has one. The prover's own
-message names exactly those six and nothing else, which is the closest thing to
-a receipt this boundary can give: every other module in the crate has a verdict.
+The Rattle prover has now checked the crate: all twenty-three modules pass,
+`theorem` writes the whole-crate theorem, and no foreign declaration blocks it.
+What is still refused is a proved *executable*:
+`error: this step's executable has no verdict, so it needs --unproved`. That is
+build plumbing, not proof — a verdict links the theorems of the seven crates
+below, which this port does not build, and names the six `extern "C"`
+declarations in `os.rt` as axioms (`06-verification.md` §5.3). Every function of
+this crate has a theorem; the binary has none.
