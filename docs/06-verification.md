@@ -201,21 +201,22 @@ goals are seven loop goals and one raw-pointer goal:
 
 `proofs/Invariants.antt` gives all three invariants as `⊤`, which is what they
 need to be: the loops walk a `Vec` of descriptors and a `Vec` of bytes, and the
-`Vec` range facts already say what the prover needs about them. That takes the
-"no rule proves this statement" error off the function, and the eight goals stay
-open for two reasons that are both the compiler's:
+`Vec` range facts already say what the prover needs about them. Seven of the
+eight goals are then answered in `proofs/Lib.antt`, each with the `-goal` type
+the compiler names and `grind_qf`:
 
-- the raw-pointer goal needs a by-hand statement whose type mentions `Entry`,
-  and no module antt can reach exports `Entry` — not `Rattle.buddy.crate.needs`,
-  not `RattleGenerated.Prelude`, `.Source` or `.Terms`. The advice the compiler
-  prints cannot be followed as printed;
-- the seven loop goals stay listed as unanswered whatever shape the answer
-  takes: `f known = grind_qf`, `f = grind_qf`, `tt`, and the same file reduced
-  to only these eight definitions with no import but `ThisTarget` all give the
-  same result. `paths`'s `loop-piece-preserved`, answered in the same module of
-  the same file in the same shape, is accepted.
+| goal | answer |
+| --- | --- |
+| the seven loop goals | `f known = grind_qf`, with the goal imported from `Rattle.buddy.crate.needs` |
+| `address_of-status-requires` | the same; the statement's `requires` is `⊤` in `Invariants.antt` |
 
-`docs/10-limitations.md` §2a.3 has both with the reproduction.
+One goal is left: `spawn-spawn_capture-address_of-status`, the statement that
+makes a raw pointer from a local. The type the compiler prints is writable —
+`(e : Entry needs.spawn-spawn_capture-subject) → …-goal e`, with `Entry` from
+`RattleTyping.Entry` in a file whose module binds `{𝓁}`, plus the two hidden
+instances the subject mentions and `⦃B : HasBuiltins⦄` — and it elaborates up to
+the body, which is one `addressing` step whose implicits have to be pinned by
+hand. `docs/10-limitations.md` §2a.3 has the recipe and the printed goal.
 
 #### What was proved, and how the result was checked
 

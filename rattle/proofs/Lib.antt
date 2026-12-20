@@ -8,11 +8,12 @@
 -- body either keeps `parts`, drops one with `pop`, or appends one with `push`,
 -- and `specs.Lemmas` has the two facts those steps need.
 --
--- `spawn::spawn_capture` is the one function left, and its eight goals are not
--- answered here: `docs/10-limitations.md` §2a.3 has the four shapes that were
--- tried and the two reasons none of them is accepted. `proofs/Invariants.antt`
--- still gives its three loops `⊤` and states the raw-pointer statement, which
--- takes the "no rule proves this statement" error off the function.
+-- `spawn::spawn_capture` is the one function left. Seven of its eight goals are
+-- answered at the end of this file: `proofs/Invariants.antt` gives its three
+-- loops `⊤`, so each loop goal is the invariant at the entry and at the end of a
+-- turn, and `grind_qf` closes them. The eighth, the statement that makes a raw
+-- pointer from a local, needs a proof by hand; `docs/10-limitations.md` §2a.3
+-- has the type, the goal and what is left of it.
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
@@ -21,7 +22,15 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌-◌
-from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal
+from Rattle.buddy.crate.needs use paths-fold_pieces-loop-piece-preserved-goal,
+    spawn-spawn_capture-loop-open_fds-init-goal,
+    spawn-spawn_capture-loop-open_fds-preserved-goal,
+    spawn-spawn_capture-loop-index-init-goal,
+    spawn-spawn_capture-loop-index-preserved-goal,
+    spawn-spawn_capture-loop-index-preserved-2-goal,
+    spawn-spawn_capture-loop-fd-init-goal,
+    spawn-spawn_capture-loop-fd-preserved-goal,
+    spawn-spawn_capture-address_of-status-requires-goal
 
 from Rattle.buddy.specs use All, IsName
 from Rattle.buddy.specs.Lemmas use All-snoc, All-take
@@ -48,3 +57,35 @@ paths-fold_pieces-loop-piece-preserved known =
             rw (way.parts-is, same.parts-is) known.loop-piece.invariant
         ]
     ]
+
+-- `spawn::spawn_capture`'s three loops. `Invariants.antt` gives each loop `⊤`,
+-- so a loop goal is the invariant at the entry and at the end of a turn, which
+-- is `⊤` either way. `grind_qf` closes them, as the compiler's own hint says.
+
+pub spawn-spawn_capture-loop-open_fds-init {𝓁} : spawn-spawn_capture-loop-open_fds-init-goal {𝓁}
+spawn-spawn_capture-loop-open_fds-init known = grind_qf
+
+pub spawn-spawn_capture-loop-open_fds-preserved {𝓁} : spawn-spawn_capture-loop-open_fds-preserved-goal {𝓁}
+spawn-spawn_capture-loop-open_fds-preserved known = grind_qf
+
+pub spawn-spawn_capture-loop-index-init {𝓁} : spawn-spawn_capture-loop-index-init-goal {𝓁}
+spawn-spawn_capture-loop-index-init known = grind_qf
+
+pub spawn-spawn_capture-loop-index-preserved {𝓁} : spawn-spawn_capture-loop-index-preserved-goal {𝓁}
+spawn-spawn_capture-loop-index-preserved known = grind_qf
+
+pub spawn-spawn_capture-loop-index-preserved-2 {𝓁} : spawn-spawn_capture-loop-index-preserved-2-goal {𝓁}
+spawn-spawn_capture-loop-index-preserved-2 known = grind_qf
+
+pub spawn-spawn_capture-loop-fd-init {𝓁} : spawn-spawn_capture-loop-fd-init-goal {𝓁}
+spawn-spawn_capture-loop-fd-init known = grind_qf
+
+pub spawn-spawn_capture-loop-fd-preserved {𝓁} : spawn-spawn_capture-loop-fd-preserved-goal {𝓁}
+spawn-spawn_capture-loop-fd-preserved known = grind_qf
+
+-- `waitpid` takes `&mut status`. `Invariants.antt` states the address-of
+-- statement's `requires` and `ensures`, which leaves the step's own goal: the
+-- local is in range for the `i32` it was initialised to.
+pub spawn-spawn_capture-address_of-status-requires {𝓁} : spawn-spawn_capture-address_of-status-requires-goal {𝓁}
+spawn-spawn_capture-address_of-status-requires known = grind_qf
+

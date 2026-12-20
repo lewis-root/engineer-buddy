@@ -68,55 +68,71 @@ Three things, stated separately because they are different kinds of gap.
    gate makes is proved; the *call* to a human is not, and cannot be without a
    contract language for hooks that the compiler does not have.
 3. **`spawn::spawn_capture`'s eight goals.** This is now the one function that
-   withholds a whole-crate verdict, and all five unproved modules reach it. The
-   seven loop goals have `⊤` invariants (`proofs/Invariants.antt` gives all
-   three loops `λ _. ⊤`, which is all they need), and the eighth,
-   `address_of-status-requires`, is `waitpid(pid, &mut status, 0)`: `&mut local`
-   has no rule of its own, so the compiler asks for a by-hand statement, which
-   `proofs/Invariants.antt` now gives (`spawn-spawn_capture-address_of-status`,
-   with `requires` and `ensures` fields).
+   withholds a whole-crate verdict, and all five unproved modules reach it.
+   Seven of the eight are answered in `proofs/Lib.antt`, and the eighth is the
+   one that needs a proof by hand.
 
-   Two things stand in the way, and they are different.
+   *The seven loop goals are answered.* `proofs/Invariants.antt` gives all three
+   loops `λ _. ⊤`, which is all they need, and each goal then follows from the
+   `-goal` type the compiler names:
 
-   *The raw-pointer statement cannot be written.* The compiler asks for it in
-   this shape:
-
-   ```
-   by hand spawn-spawn_capture-address_of-status : (e : Entry spawn-spawn_capture-subject) → spawn-spawn_capture-address_of-status-goal e
+   ```antt
+   from Rattle.buddy.crate.needs use spawn-spawn_capture-loop-open_fds-init-goal, ...
+   pub spawn-spawn_capture-loop-open_fds-init {𝓁} : spawn-spawn_capture-loop-open_fds-init-goal {𝓁}
+   spawn-spawn_capture-loop-open_fds-init known = grind_qf
    ```
 
-   and no module antt can reach exports `Entry`. Tried and refused:
-   `Rattle.buddy.crate.needs` ("has no `Entry`"), `RattleGenerated.Prelude`,
-   `RattleGenerated.Source`, `RattleGenerated.Terms`. The real type is not even
-   the one the advice prints: it is
-   `Π (builtins : HasBuiltins). Π (entry : Entry subject). goal`, which
-   `proof-terms/src/resources/hands/declarations.rt` builds with `at_any_entry`
-   and `hands_text` abbreviates. So the one goal that needs a by-hand statement
-   has no writable statement — a gap in the compiler's own advice, not in this
-   crate.
+   The earlier attempt failed for a mundane reason, not a semantic one: the
+   `from` line has to stand at the top of the file, above every declaration, so
+   the import has to join the `Rattle.buddy.crate.needs` line already there
+   rather than sit beside the definitions it serves. With that, the seven pass,
+   and so does `spawn-spawn_capture-address_of-status-requires`, whose statement
+   `Invariants.antt` gives `requires = λ _. ⊤`.
 
-   *The seven loop goals stay unanswered.* Their invariants are `⊤`
-   (`proofs/Invariants.antt` gives all three loops `λ _. ⊤`, which is all they
-   need, and supplying them is what takes the "no rule proves this statement"
-   error off the function). Four shapes of answer were tried for the goals
-   themselves, and every one left all eight listed as unanswered:
+   *The eighth is a statement proof, and it is writable.* `waitpid(pid, &mut
+   status, 0)` turns a local into a raw pointer, which no rule covers, so the
+   compiler asks for the statement's own proof. It prints the type as
+   `(e : Entry spawn-spawn_capture-subject) → …-goal e`, and the type is real:
 
-   | tried | result |
-   | --- | --- |
-   | `f known = grind_qf` (entry-taking, the shape `paths` uses) | unanswered |
-   | `f = grind_qf` (bare, since these goals take no entry) | unanswered |
-   | `tt` in place of the tactic | unanswered |
-   | `proofs/Lib.antt` reduced to only these eight, no import but `ThisTarget` | unanswered |
+   ```antt
+   from RattleGenerated.Prelude use ThisTarget, [], ◌∷◌, ◌≡◌
+   mod Statements {𝓁} ⦃this_target : ThisTarget⦄ where
+   from RattleTyping.Entry {𝓁} use Entry
+   from RattleOwnership.Builtin {𝓁} use HasBuiltins
+   ...
+   mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄
+       ⦃the-iter-mapping-Map-read : iter-mapping-Map-read-Hidden⦄
+       ⦃the-string-String-read : string-String-read-Hidden⦄ where
+     pub spawn-spawn_capture-address_of-status :
+         (e : Entry needs.spawn-spawn_capture-subject)
+           → needs.spawn-spawn_capture-address_of-status-goal e
+   ```
 
-   `paths`'s `loop-piece-preserved` goal is accepted from the same module of the
-   same file in the same shape, and the compiler prints
-   `spawn-spawn_capture-loop-fd-init-goal` as the type to answer, so the name and
-   the file are right. antt does check these definitions — a name with the wrong
-   spelling gets "this clause follows the signature of ... but does not define
-   it" — so they are parsed and elaborated, and the prover still reports the
-   goals open. The dead answers were removed rather than left in place.
+   and `proofs/Lib.antt` must re-export it (`pub from
+   Rattle.buddy.crate.proofs.Statements use …`), because a proof in a second
+   file counts only when `Lib.antt` exports it. The module needs its own file:
+   a `mod` block cannot share one. All of that elaborates. What is left is the
+   body: the goal is
 
-   Until both are resolved the honest statement is "eighteen of twenty-three
+   ```
+   Proof (executing … (activation (typing_of e)))
+     (("requires", …) ∷ (…-hypothesis-value-2, holds …) ∷ ("alive", …) ∷ …)
+     (locals …)
+     (about (to_run (assign 299 (address_of (deref (copy 300) (int i32))))) …)
+   ```
+
+   one `assign (address_of …)` step, which the library proves with `addressing`
+   from `RattleSep.Statements.Effects` and `points_place` from
+   `RattleSep.Places.Laws`. `addressing` needs `⦃M = the_machine⦄`, `⦃D =
+   the_declarations⦄` and `⦃L = the_logic⦄` spelled out, and its first argument
+   is a four-part path that `refl` fills only once `points_place`'s four
+   arguments are pinned; with them left as `_`, elaboration stops with
+   unsolved implicits. That is where the work stops, and it is an unfinished
+   proof, not an unwritable one.
+
+   Until it is finished the honest statement is "eighteen of twenty-three
+   modules proved, and one function blocks the rest".
+
    modules proved, and one function blocks the rest".
 
 ## 3. Tool coverage
@@ -195,9 +211,9 @@ reference pass reads every file twice and buys a hint, not a truth.
    available.
 3. ~~Write contracts and proofs so the crate can have a verdict~~ — the six
    foreign functions no longer block one, and eighteen of twenty-three modules
-   prove. What is left is `spawn::spawn_capture`'s eight goals (§2a.3): find the
-   answer shape the prover wants for a function with three `given` loops, then
-   the by-hand statement for `&mut status`. Second, move the pointer
+   prove. What is left is the by-hand statement for `&mut status` in
+   `spawn::spawn_capture` (§2a.3): the type is written and elaborates, and the
+   body needs `addressing` with its implicits pinned. Second, move the pointer
    obligations of the four `requires { ⊤ }` calls into their signatures.
 4. Add the functional contracts in `03-design.md` §4 one at a time, with their
    proofs, starting with `tools::resolve_in_root` and `policy::decide`.
