@@ -7,6 +7,7 @@ import { isSecretPath } from '../tools/local.js';
 import { isAgentDeniedPath } from '../harness/scaffold.js';
 
 const MAX_FILES = 20000, MAX_FILE = 20 * 1024 * 1024, MAX_TOTAL = 256 * 1024 * 1024;
+const HAS_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number';
 
 /** Git reports --show-toplevel with POSIX separators and sometimes an 8.3
  *  short name; fs.realpathSync returns the native long form. Compare canonical
@@ -47,7 +48,14 @@ export function copyVerificationSnapshot(root, dest) {
     }
     if (parent === null) continue; // deleted tracked file
     const source = path.join(parent, parts.at(-1)); let fd;
-    try { fd = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
+    // Windows has no O_NOFOLLOW, so the flag alone would silently follow a
+    // link out of the tree. Refuse the link explicitly instead. (A writer can
+    // still swap the file between lstat and open there; POSIX closes that.)
+    if (!HAS_NOFOLLOW) {
+      let lst; try { lst = fs.lstatSync(source); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      if (lst.isSymbolicLink()) throw new Error(`verification snapshot contains symlink: ${JSON.stringify(name)}`);
+    }
+    try { fd = fs.openSync(source, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)); }
     catch (e) { if (e.code === 'ENOENT') continue; throw new Error(`cannot safely read verification file ${JSON.stringify(name)}: ${e.code || 'error'}`); }
     try {
       const st = fs.fstatSync(fd);
