@@ -1,8 +1,8 @@
 # Benchmark report
 
-Generated 2026-12-20T03:33:09.767Z on linux/x64, 4 vCPU, 15990 MiB RAM.
+Generated 2026-12-20T04:44:16.505Z on linux/x64, 4 vCPU, 15990 MiB RAM.
 
-Iterations per benchmark: 2000. Node: v24.22.3. Each timed metric is the best of 3 runs. Load average at measurement: 0.66 0.98 0.84.
+Iterations per benchmark: 2000. Node: v24.22.3. Each timed metric is the best of 3 runs. Load average at measurement: 1.03 0.70 0.71.
 
 Both columns ran under the same load, in the same minute, on the same
 machine, so the ratio is meaningful even where the absolute numbers are
@@ -11,15 +11,15 @@ not: a busy host inflates both sides, and process-spawning benchmarks
 
 | measurement | original (Node) ms | mirror ms | native ms | ratio (mirror/node) | ratio (native/node) |
 |---|---|---|---|---|---|
-| protocol parse | 51.872 | 8.836 | 9.977 | 0.17 | 0.19 |
-| policy decide | 9.69 | 1.598 | 2.068 | 0.16 | 0.21 |
-| glob match | 1.475 | 0.574 | 0.697 | 0.39 | 0.47 |
-| diff parse+apply | 5.786 | 0.853 | 1.21 | 0.15 | 0.21 |
-| edit tool (read+write) | 3188.129 | 633.817 | 654.534 | 0.20 | 0.21 |
-| file write+read | 17.086 | 15.483 | 15.247 | 0.91 | 0.89 |
-| shell spawn | 6.311 | 6.625 | 6.62 | 1.05 | 1.05 |
-| startup (median) | 150.818 | 1.01 | 0.842 | 0.01 | 0.01 |
-| peak RSS (bench run) | 76520 kB | 2624 kB | 2168 kB | — | — |
+| protocol parse | 54.798 | 8.984 | 10.089 | 0.16 | 0.18 |
+| policy decide | 9.647 | 1.587 | 2.096 | 0.16 | 0.22 |
+| glob match | 1.452 | 0.555 | 0.699 | 0.38 | 0.48 |
+| diff parse+apply | 6.503 | 0.87 | 1.206 | 0.13 | 0.19 |
+| edit tool (read+write) | 3199.11 | 594.136 | 559.661 | 0.19 | 0.17 |
+| file write+read | 16.737 | 15.538 | 15.054 | 0.93 | 0.90 |
+| shell spawn | 6.854 | 6.558 | 6.568 | 0.96 | 0.96 |
+| startup (median) | 149.403 | 0.934 | 1.122 | 0.01 | 0.01 |
+| peak RSS (bench run) | 75832 kB | 2660 kB | 2172 kB | — | — |
 
 Ratio below 1 means the port is faster than the Node original.
 
@@ -72,24 +72,24 @@ same thing in both columns.
     "implementation": "node",
     "node": "v24.22.3",
     "iterations": 2000,
-    "protocol_ms": 51.872,
+    "protocol_ms": 54.798,
     "protocol_ok": 12000,
     "protocol_failed": 0,
-    "policy_ms": 9.69,
+    "policy_ms": 9.647,
     "policy_allowed": 2000,
-    "diff_ms": 5.786,
-    "edit_ms": 3188.129,
-    "glob_ms": 1.475,
+    "diff_ms": 6.503,
+    "edit_ms": 3199.11,
+    "glob_ms": 1.452,
     "glob_hits": 2000,
-    "fs_ms": 17.086,
+    "fs_ms": 16.737,
     "fs_files": 300,
     "fs_bytes": 76800,
-    "shell_ms": 6.311,
+    "shell_ms": 6.854,
     "shell_runs": 3,
-    "startup_ms_median": 150.818,
-    "startup_ms_min": 147.129,
-    "startup_ms_max": 152.853,
-    "peak_rss_kb": 76520
+    "startup_ms_median": 149.403,
+    "startup_ms_min": 146.007,
+    "startup_ms_max": 153.342,
+    "peak_rss_kb": 75832
   },
   "ports": [
     {
@@ -99,27 +99,27 @@ same thing in both columns.
       "report": {
         "implementation": "rattle",
         "iterations": 2000,
-        "protocol_ms": 8.836,
+        "protocol_ms": 8.984,
         "protocol_ok": 12000,
         "protocol_failed": 0,
-        "policy_ms": 1.598,
+        "policy_ms": 1.587,
         "policy_allowed": 2000,
-        "diff_ms": 0.853,
-        "glob_ms": 0.574,
+        "diff_ms": 0.87,
+        "glob_ms": 0.555,
         "glob_hits": 2000,
-        "edit_ms": 633.817,
-        "fs_ms": 15.483,
+        "edit_ms": 594.136,
+        "fs_ms": 15.538,
         "fs_files": 300,
         "fs_bytes": 76800,
-        "shell_ms": 6.625,
+        "shell_ms": 6.558,
         "shell_runs": 3,
-        "plan_ms": 0.445,
+        "plan_ms": 0.449,
         "tokens_ms": 0,
         "tokens_total": 186000,
-        "startup_ms_median": 1.01,
-        "startup_ms_min": 0.948,
-        "startup_ms_max": 1.196,
-        "peak_rss_kb": 2624
+        "startup_ms_median": 0.934,
+        "startup_ms_min": 0.889,
+        "startup_ms_max": 1.212,
+        "peak_rss_kb": 2660
       }
     },
     {
@@ -129,27 +129,27 @@ same thing in both columns.
       "report": {
         "implementation": "rattle",
         "iterations": 2000,
-        "protocol_ms": 9.977,
+        "protocol_ms": 10.089,
         "protocol_ok": 12000,
         "protocol_failed": 0,
-        "policy_ms": 2.068,
+        "policy_ms": 2.096,
         "policy_allowed": 2000,
-        "diff_ms": 1.21,
-        "glob_ms": 0.697,
+        "diff_ms": 1.206,
+        "glob_ms": 0.699,
         "glob_hits": 2000,
-        "edit_ms": 654.534,
-        "fs_ms": 15.247,
+        "edit_ms": 559.661,
+        "fs_ms": 15.054,
         "fs_files": 300,
         "fs_bytes": 76800,
-        "shell_ms": 6.62,
+        "shell_ms": 6.568,
         "shell_runs": 3,
-        "plan_ms": 0.436,
+        "plan_ms": 0.433,
         "tokens_ms": 0.01,
         "tokens_total": 186000,
-        "startup_ms_median": 0.842,
-        "startup_ms_min": 0.811,
-        "startup_ms_max": 1.072,
-        "peak_rss_kb": 2168
+        "startup_ms_median": 1.122,
+        "startup_ms_min": 0.956,
+        "startup_ms_max": 1.216,
+        "peak_rss_kb": 2172
       }
     }
   ]
