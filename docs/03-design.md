@@ -22,7 +22,8 @@ modules; every module is a plain `.rt` file in the Rust dialect.
 | `brain.rt` | 466 | `brain/router.js`, `brain/gateways/*` | Gateway trait, OpenAI-compatible client, failover router, breakers |
 | `tools.rt` | 475 | `tools/local.js` fs half, `tools/roots.js` | Tool catalog, path scoping, file tools, dispatcher |
 | `shell.rt` | 153 | `tools/local.js` `blockedBashReason`/allowlist | Command policy (pure) |
-| `spawn.rt` | 251 | `tools/local.js` `runBash` | libc `fork`/`execve` boundary (unproved) |
+| `spawn.rt` | 251 | `tools/local.js` `runBash` | `pipe`/`fork`/`execve`/`poll`/`waitpid`; five calls via `std::os::linux`, six via `os.rt` |
+| `os.rt` | 60 | — | the crate's whole foreign boundary: six `unsafe extern "C"` declarations |
 | `agent.rt` | 470 | `agent/agent.js` | Bounded ReAct loop, repair, budget, wrap-up |
 | `repl.rt` | 352 | `terminal/repl.js` (core surface) | Session, slash commands, rendering |
 | `bench.rt` | 133 | — | In-process microbenchmarks |

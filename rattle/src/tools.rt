@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use crate::json::Json;
 use crate::policy::{Policy, Verdict};
 
+pub use crate::paths::{resolve_in_root, PathError};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Read,
@@ -61,58 +63,6 @@ pub fn describe_tools(specs: &[ToolSpec]) -> String {
         .map(|t| format!("- {}: {}\n  args: {}", t.name, t.description, t.args))
         .collect::<Vec<String>>()
         .join("\n")
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PathError {
-    OutsideRoot(String),
-    NotFound(String),
-}
-
-impl PathError {
-    pub fn message(&self) -> String {
-        match self {
-            PathError::OutsideRoot(p) => format!("path escapes the workspace root: {}", p),
-            PathError::NotFound(p) => format!("no such file or directory: {}", p),
-        }
-    }
-}
-
-/// Resolve `requested` under `root`.
-///
-/// The check is a pure function of the two strings: an absolute path must
-/// already start with the root, and no `..` may pop above it. Symlinks are not
-/// followed, so the answer is the same on every machine.
-pub fn resolve_in_root(root: &str, requested: &str) -> Result<PathBuf, PathError> {
-    let trimmed = requested.trim();
-    if trimmed.is_empty() {
-        return Err(PathError::NotFound(requested.to_string()));
-    }
-    let relative = if trimmed.starts_with('/') {
-        match trimmed.strip_prefix(root) {
-            Some(rest) => rest,
-            None => return Err(PathError::OutsideRoot(requested.to_string())),
-        }
-    } else {
-        trimmed
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for piece in relative.split('/') {
-        match piece {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return Err(PathError::OutsideRoot(requested.to_string()));
-                }
-            }
-            other => parts.push(other),
-        }
-    }
-    let mut out = PathBuf::from(root);
-    for part in &parts {
-        out.push(*part);
-    }
-    Ok(out)
 }
 
 /// What the dispatcher hands back to the loop.

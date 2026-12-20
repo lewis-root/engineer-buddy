@@ -5,22 +5,18 @@
 // possible thing: set a flag. The agent loop reads the flag at a step boundary,
 // which is the only place a stop is safe.
 //
-// Like `spawn`, this is an FFI module: `signal(2)` is the import, the contract
-// is taken as an axiom, and no theorem covers it.
+// `signal(2)` has no wrapper in Rattle's std, so the declaration lives in
+// `os.rt` with the other five and is taken as an axiom.
 
 #![dialect(Rust)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::os::signal;
+
 const SIGINT: i32 = 2;
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-unsafe extern "C" {
-    // Rattle has no function-to-integer cast, so the handler parameter is typed
-    // as the function pointer it is, and `signal` gets the address from the ABI.
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-}
 
 extern "C" fn on_interrupt(_signum: i32) {
     INTERRUPTED.store(true, Ordering::SeqCst);

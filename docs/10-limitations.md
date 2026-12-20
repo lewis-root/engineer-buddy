@@ -22,7 +22,7 @@ What remains true and must not be blurred:
   `06-verification.md` records where.
 - **No theorem has been checked by the Rattle prover.** The prover exists from
   stage 2 on, but this crate has no verdict: the compiler refuses a proved
-  build of it, because `spawn.rt` and `signals.rt` are foreign.
+  build of it, because `os.rt` is foreign.
   The contracts in `rattle/src` are written and unchecked; `12-rattle-
   compatibility.md` lists them.
 - **The crate's own `#[test]` functions have not run under Rattle's harness.**
@@ -118,7 +118,7 @@ reference pass reads every file twice and buys a hint, not a truth.
    `rustc`, which says the logic is right, not that Rattle's runtime agrees.
 3. Write contracts and proofs for `policy::decide` and `tools::resolve_in_root`
    so the crate can have a verdict; today the prover refuses it with "no
-   verdict, so it needs `--unproved`", and `spawn.rt`/`signals.rt` are foreign
+   verdict, so it needs `--unproved`", and `os.rt` is foreign
    boundaries no theorem can cover.
 4. Add the functional contracts in `03-design.md` §4 one at a time, with their
    proofs, starting with `tools::resolve_in_root` and `policy::decide`.

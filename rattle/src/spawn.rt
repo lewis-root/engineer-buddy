@@ -1,13 +1,15 @@
-// spawn.rt — the crate's single foreign boundary.
+// spawn.rt — run one command and collect what it wrote.
 //
 // Rattle's standard library cannot start a process (there is no
-// `std::process::Command`), so the shell tool reaches libc directly:
-// pipe + fork + execve + poll + waitpid. This module is listed as `unproved`
-// in BUILD.bazel: the import's contract is taken as an axiom and no theorem
-// covers the resulting executable. Every other module keeps its proofs.
+// `std::process::Command`), so the shell tool reaches the kernel directly:
+// pipe + fork + execve + poll + waitpid. The five calls that std does wrap
+// (pipe, read, close, dup2, exit_group) go through `std::os::linux`, which
+// states a contract for each; the six it does not are declared in `os.rt`, the
+// crate's single foreign boundary, and those are what stop the prover from
+// giving this crate a verdict.
 //
-// Fork rules honoured here (see the FFI README): the child immediately execs,
-// it never returns to Rattle code, and the caller must be single-threaded.
+// Fork rules honoured here: the child immediately execs, it never returns to
+// Rattle code, and the caller must be single-threaded.
 
 #![dialect(Rust)]
 
@@ -15,29 +17,24 @@ use crate::shell::{is_allowed_command, refusal, ShellConfig};
 use crate::tools::{clip, Observation};
 
 use std::ffi::c_char;
+use std::os::linux;
 
-#[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
-}
+use crate::os::{execve, fork, kill, poll, waitpid, PollFd};
 
 const POLLIN: i16 = 1;
 const SIGKILL: i32 = 9;
 const WNOHANG: i32 = 1;
 
-unsafe extern "C" {
-    fn pipe(fds: *mut i32) -> i32;
-    fn fork() -> i32;
-    fn dup2(old: i32, new: i32) -> i32;
-    fn close(fd: i32) -> i32;
-    fn read(fd: i32, buffer: *mut u8, count: usize) -> isize;
-    fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> i32;
-    fn poll(fds: *mut PollFd, count: u64, timeout_ms: i32) -> i32;
-    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
-    fn kill(pid: i32, signal: i32) -> i32;
-    fn _exit(code: i32) -> !;
+/// A `pipe(2)` result: the two descriptor numbers, which the kernel wrote into
+/// the eight bytes the call takes.
+fn pipe_fds() -> Option<(i32, i32)> {
+    let mut bytes = [0u8; 8];
+    if linux::pipe(&mut bytes) != 0 {
+        return None;
+    }
+    let read_end = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let write_end = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    Some((read_end, write_end))
 }
 
 fn c_string(text: &str) -> Vec<u8> {
@@ -83,43 +80,49 @@ pub fn spawn_capture(command: &str, timeout_ms: u64, max_chars: usize) -> Captur
         std::ptr::null(),
     ];
 
-    let mut out_fds = [0i32; 2];
-    let mut err_fds = [0i32; 2];
-    unsafe {
-        if pipe(out_fds.as_mut_ptr()) != 0 {
-            return failed("cannot create stdout pipe");
-        }
-        if pipe(err_fds.as_mut_ptr()) != 0 {
-            close(out_fds[0]);
-            close(out_fds[1]);
+    let (out_read, out_write) = match pipe_fds() {
+        Some(pair) => pair,
+        None => return failed("cannot create stdout pipe"),
+    };
+    let (err_read, err_write) = match pipe_fds() {
+        Some(pair) => pair,
+        None => {
+            unsafe {
+                linux::close(out_read as u32);
+                linux::close(out_write as u32);
+            }
             return failed("cannot create stderr pipe");
         }
+    };
+    unsafe {
+        let out_fds = [out_read, out_write];
+        let err_fds = [err_read, err_write];
 
         let pid = fork();
         if pid < 0 {
-            close(out_fds[0]);
-            close(out_fds[1]);
-            close(err_fds[0]);
-            close(err_fds[1]);
+            linux::close(out_fds[0] as u32);
+            linux::close(out_fds[1] as u32);
+            linux::close(err_fds[0] as u32);
+            linux::close(err_fds[1] as u32);
             return failed("cannot fork");
         }
 
         if pid == 0 {
             // Child: wire the pipes and exec. Nothing below this point may
             // return to Rattle code.
-            close(out_fds[0]);
-            close(err_fds[0]);
-            dup2(out_fds[1], 1);
-            dup2(err_fds[1], 2);
-            close(out_fds[1]);
-            close(err_fds[1]);
+            linux::close(out_fds[0] as u32);
+            linux::close(err_fds[0] as u32);
+            linux::dup2(out_fds[1] as u32, 1);
+            linux::dup2(err_fds[1] as u32, 2);
+            linux::close(out_fds[1] as u32);
+            linux::close(err_fds[1] as u32);
             execve(shell.as_ptr() as *const c_char, argv.as_ptr(), envp.as_ptr());
-            _exit(127);
+            linux::exit_group(127);
         }
 
         // Parent.
-        close(out_fds[1]);
-        close(err_fds[1]);
+        linux::close(out_fds[1] as u32);
+        linux::close(err_fds[1] as u32);
 
         let deadline = crate::brain::now_ms() + timeout_ms;
         let mut out_bytes: Vec<u8> = Vec::new();
@@ -147,7 +150,7 @@ pub fn spawn_capture(command: &str, timeout_ms: u64, max_chars: usize) -> Captur
             while index < open_fds.len() {
                 let fd = open_fds[index];
                 let mut buffer = [0u8; 4096];
-                let count = read(fd, buffer.as_mut_ptr(), buffer.len());
+                let count = linux::read(fd as u32, &mut buffer);
                 if count > 0 {
                     let chunk = &buffer[..count as usize];
                     if fd == out_fds[0] {
@@ -158,7 +161,7 @@ pub fn spawn_capture(command: &str, timeout_ms: u64, max_chars: usize) -> Captur
                         err_bytes.extend_from_slice(chunk);
                     }
                 } else if count == 0 {
-                    close(fd);
+                    linux::close(fd as u32);
                     open_fds.remove(index);
                     continue;
                 }
@@ -166,7 +169,7 @@ pub fn spawn_capture(command: &str, timeout_ms: u64, max_chars: usize) -> Captur
             }
         }
         for fd in &open_fds {
-            close(*fd);
+            linux::close(*fd as u32);
         }
 
         let mut status: i32 = 0;

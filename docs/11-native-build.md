@@ -88,8 +88,9 @@ Two consequences:
 
 1. **The `extern "C"` boundary is not optional** for a shell-running agent. Rattle
    has no way to start a process in the library. This is the one place where the
-   port must leave the language, and it is one module, `spawn.rt`, with a
-   documented C surface. A crate that calls foreign code cannot carry a theorem
+   port must leave the language, and it is one module, `os.rt`, with a documented
+   C surface of six lines; the five syscalls std does wrap (`pipe`, `read`,
+   `close`, `dup2`, `exit_group`) are calls into `std::os::linux` instead. A crate that calls foreign code cannot carry a theorem
    about its executable (`proved = False`), which is a real, documented limit on
    how much of Buddy Code can be formally verified — not a shortcut I chose.
 2. **Linking is a two-step dance.** `rattle build` produces an object; foreign
@@ -253,12 +254,14 @@ error: this step's executable has no verdict, so it needs `--unproved`
 ```
 
 A verdict is what the `theorem` step writes for a crate that has contracts and
-proofs. Buddy has none: its contracts are prose in the module headers, and two
-modules (`spawn.rt`, `signals.rt`) are `extern "C"` boundaries that no theorem
-covers. So:
+proofs. The crate now has both, module by module — eight modules pass `--only`
+and six functions carry a proved `#[never_panics]` (see `06-verification.md`) —
+but no verdict covers the *executable*, because `os.rt` is an `extern "C"`
+boundary that no theorem reaches. So:
 
-- **no theorem in this repository has been checked by the Rattle prover**, and
-  the toolchain itself is the authority on that, not this document;
+- **no theorem in this repository covers the binary**, and the toolchain itself
+  is the authority on that, not this document. The per-module results are
+  theorems, and they are checked; the executable is not;
 - what the compiler *did* establish is a type check of every function, which is
   a real property (no use-after-free, no aliasing violations in safe code) but
   not a functional-correctness proof;

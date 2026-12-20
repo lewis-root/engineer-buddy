@@ -153,7 +153,8 @@ text       proved       config     proved
 json       proved       brain      proved
 diff       proved       policy     proved
 protocol   proved       tokens     proved
-whole crate: 11 foreign functions block a verdict
+paths      proved
+whole crate: 6 foreign functions block a verdict
 ```
 
 The library crates are not a formality: `contracts` checks every `.antt` in
@@ -164,14 +165,14 @@ runs the AnTT checker over each one. Core takes 20 s, std 31 s, the rest under
 `--only NAME` restricts `theorem` to the functions under one module and to the
 functions they call, which is what makes a per-module result meaningful: a pass
 means every goal in that closure was discharged, and a failure names the goal.
-Eight of the crate's modules pass, and the two that do not (`tools`, `agent`)
+Nine of the crate's modules pass, and the two that do not (`tools`, `agent`)
 fail with `no rule proves this statement: this makes or follows a raw pointer`,
-because their closure reaches the `extern "C"` block in `spawn.rt`.
+because their closure reaches the `extern "C"` block in `os.rt`.
 
 #### What was proved, and how the result was checked
 
-Six functions now carry `#[never_panics]`, which the prover checks rather than
-trusts:
+Eight functions now carry `#[never_panics]`, which the prover checks rather
+than trusts:
 
 | claim | where | result |
 | --- | --- | --- |
@@ -181,6 +182,8 @@ trusts:
 | `lower_chars` never panics | `rattle/src/text.rt` | proved |
 | `is_ident` never panics | `rattle/src/policy.rt` | proved |
 | `estimate_tokens` never panics | `rattle/src/tokens.rt` | proved, after the prover rejected the first version |
+| `message` never panics | `rattle/src/paths.rt` | proved |
+| `resolve_in_root` never panics | `rattle/src/paths.rt` | proved: no hostile path reaches an unwrap or a slice bound |
 
 A pass is only worth reporting if a failure is reported too, so two of them were
 run against a deliberately broken copy:
@@ -234,16 +237,85 @@ in place.
 
 #### What a verdict would still need
 
-`theorem` over the whole crate stops at eleven functions in
-`spawn.rt` and `signals.rt` — `fork`, `execve`, `pipe`, `dup2`, `poll`, `read`,
-`close`, `waitpid`, `kill`, `_exit`, `signal` — declared `unsafe extern "C"`.
-The rule is that a proved function may not use a foreign unsafe one, and the
-whole agent loop calls them, so no theorem covers the binary and
-`scripts/rattle-native.sh` passes `--unproved` as it always has. Closing that
-gap means either writing `requires` clauses that the calls could satisfy (they
-take `*mut i32` and file descriptors, so the obligations are about the kernel's
-behaviour, not the crate's) or accepting that the syscall boundary is where
-proof stops. This port accepts the second and says so.
+`theorem` over the whole crate stops at six functions, all of them declared in
+one file, `rattle/src/os.rt`:
+
+```
+error: a proved function uses `buddy::os::fork`, which is foreign and unsafe
+error: a proved function uses `buddy::os::execve`, which is foreign and unsafe
+error: a proved function uses `buddy::os::waitpid`, which is foreign and unsafe
+error: a proved function uses `buddy::os::kill`, which is foreign and unsafe
+error: a proved function uses `buddy::os::poll`, which is foreign and unsafe
+error: a proved function uses `buddy::os::signal`, which is foreign and unsafe
+```
+
+Those six lines are the crate's entire foreign boundary, and the list is the
+complete output: nothing else in the crate is named as a reason to withhold a
+verdict. The boundary started at eleven. Five of them were replaced by calls
+that carry a contract instead of an axiom, because `std::os::linux` states what
+they do:
+
+| was | is now | why it could move |
+| --- | --- | --- |
+| `pipe(*mut i32)` | `linux::pipe(&mut [u8; 8])` | the wrapper writes the pair into eight bytes; `spawn::pipe_fds` decodes it |
+| `read(i32, *mut u8, usize)` | `linux::read(u32, &mut [u8])` | a slice instead of a pointer and a length |
+| `close(i32)` | `linux::close(u32)` | no pointer at all |
+| `dup2(i32, i32)` | `linux::dup2(u32, u32)` | no pointer at all |
+| `_exit(i32)` | `linux::exit_group(u8)` | returns `!`, which is what the child needs |
+
+The remaining six have no wrapper to move to. `fork`, `execve`, `waitpid`,
+`kill` and `poll` are not among the syscalls `std::os::linux` generates, and
+`signal` has no safe form at all: it takes a function pointer that the ABI turns
+into an integer, and Rattle has no cast from a function to a number. Writing a
+`requires` clause for them would be describing the kernel, not the crate, so the
+boundary is accepted and confined instead: no other file declares a foreign
+function, and `os.rt` says in its header what a caller must guarantee.
+
+`scripts/rattle-native.sh` still passes `--unproved`, and the reason is exactly
+this list. The isolation is worth having on its own terms — it is one file to
+review, six lines to audit, and the difference between "this crate is not
+verified" and "this crate is unverified in six places" — but it is not a
+verdict, and this document does not call it one.
+
+#### The containment claim, and the two goals that remain
+
+`resolve_in_root` is the check that keeps every file tool inside the workspace.
+Its *panic* claim is proved. Its *containment* claim — that the path it returns
+never climbs out of the root — is not, and this is what is missing rather than
+whether the property holds:
+
+```rattle
+ensures value { elim result [ Some parts ↦ specs.All parts λ piece. IsName piece.now | None ↦ ⊤ ] }
+```
+
+That statement type-checks and the prover reduces it to one goal,
+`loop-piece-preserved` on `fold_pieces`, which is the loop that filters the
+segments. Answering it needs two things, and both are now in place as far as
+they go:
+
+- `specs/Lemmas.antt` proves the two facts about `specs.All` that the loop
+  needs: `All-take` (a prefix of a list keeps the property, via `at_take` and
+  `at_bound` from `core/specs/Lemmas/Unsafe/Elements.antt`) and `All-snoc` (one
+  more element that has the property keeps it). Both are checked by the kernel.
+- the goal itself is a three-way branch — skip, pop, push — and the branch
+  record is what the compiler prints with `--only paths`. Rewriting the goal
+  through `way.parts-is` and `way.pop.ensures.rest` closes the pop arm with
+  `All-take`; the proof term for the branch has not been written.
+
+The push arm is the real gap, and it is a gap in the *predicate*, not the code.
+`IsName` asks for `text ≢ [47]` as well as `≢ []`, `≢ [46]`, `≢ [46, 46]`. The
+code checks the last three, because a segment of a `/`-split is never `"/"`.
+Closing the arm means either restating the predicate without the `[47]` conjunct
+(true, and what the code actually establishes) or proving `eq a b ≡ false →
+a ≢ b` for `str` equality, which the library does not state. Until one of those
+is done, the containment property is a claim in this document and not a result,
+and `fold_pieces` carries only `#[never_panics]` in the source.
+
+`json::parse` was the other candidate for a panic claim, and it is out of reach
+for a reason worth writing down: `#[never_panics]` on a caller requires it on
+every callee, and `parse` drops a `Json`. The `Drop` impl is derived, so it
+cannot carry the attribute, and no amount of annotation on the parser changes
+that.
 
 ```bash
 cd /workspace/rattle-src/rattle && ./bootstrap.sh     # stages 0-5; hours

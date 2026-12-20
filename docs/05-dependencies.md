@@ -33,7 +33,7 @@ project selects.
 | JSON | none in std — implemented in `json.rt` | done, tested |
 | HTTP/1.1 client | none in std — implemented over `TcpStream` in `http.rt` | done, tested |
 | TLS/HTTPS | none in std | **not available**; `http.rt` refuses https with a named reason |
-| Process spawn | `extern "C"` to libc in `spawn.rt` | done; the crate's one unproved module |
+| Process spawn | `std::os::linux` for `pipe`/`read`/`close`/`dup2`/`exit_group`; `extern "C"` for `fork`/`execve`/`waitpid`/`kill`/`poll`/`signal` in `os.rt` | done; the six that std does not wrap are the crate's whole foreign boundary |
 | Filesystem | `std::fs` | done |
 | Paths | `std::path` | done |
 | Time | `std::time::{Instant, SystemTime}` | done |
@@ -41,6 +41,30 @@ project selects.
 | Threads | `std::thread` (unused: the CLI is single-threaded, which the fork discipline requires) | available |
 | Channels / mpsc | **not in std** | not needed by the ported surface; subagents would need a `Mutex<Vec>` queue |
 | Crypto / hashing | **not in std** | not needed by the ported surface (Node used `crypto` for token signing and secret masking) |
+
+### 3.1 The syscall boundary, one call at a time
+
+Eleven foreign calls were needed. Each was checked against `std::os::linux`
+before deciding whether to keep a declaration, and the decision is per call:
+
+| call | verdict | why |
+| --- | --- | --- |
+| `pipe` | **replaced** | `linux::pipe` takes eight bytes and states the contract; `spawn::pipe_fds` decodes the pair |
+| `read` | **replaced** | `linux::read(u32, &mut [u8])` returns the count and states what it means |
+| `close` | **replaced** | `linux::close(u32)`; the raw form's only advantage was a pointer we never needed |
+| `dup2` | **replaced** | `linux::dup2(u32, u32)` |
+| `_exit` | **replaced** | `linux::exit_group(u8)` returns `!`, which is what the child needs after a failed `execve` |
+| `fork` | **isolated** | no wrapper; the child's obligations are about the kernel's copy of our address space, which no Rattle contract can state |
+| `execve` | **isolated** | no wrapper; it takes `*const *const c_char` and never returns on success |
+| `waitpid` | **isolated** | no wrapper; it writes a raw status word through a pointer |
+| `kill` | **isolated** | no wrapper; one call site, SIGKILL after a timeout |
+| `poll` | **isolated** | no wrapper for `poll`; `ppoll` exists but needs a `timespec` and a mask, which is more surface, not less |
+| `signal` | **isolated** | cannot be wrapped: the handler must become an integer, and Rattle has no function-to-integer cast |
+
+So five moved behind a contract and six stayed. All six live in
+`rattle/src/os.rt` and nowhere else; `spawn.rt` and `signals.rt` import from it.
+The count is not a claim of verification — it is the size of the surface that a
+verdict would still have to assume — and `scripts/rattle-prove.sh` prints it.
 
 ## 4. The TLS gap, stated precisely
 

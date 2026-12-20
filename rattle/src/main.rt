@@ -19,6 +19,8 @@ mod diff;
 mod harness;
 mod http;
 mod json;
+mod os;
+mod paths;
 mod plan;
 mod policy;
 mod protocol;

@@ -72,10 +72,11 @@ so it could not be exercised. The binary would land at `build/buddy`.
 `RATTLE_SRC` points at the toolchain checkout and `OUT` at the output
 directory.
 
-The crate's one foreign boundary is `src/spawn.rt`: `fork`, `execve`,
-`waitpid`, `pipe`, `read`, `write`, `close`. Those functions have no contracts,
-so a proved build of the whole crate is impossible today, which is why
-`--unproved` exists. Everything else in the crate is written to be checkable,
+The crate's one foreign boundary is `src/os.rt`: `fork`, `execve`, `waitpid`,
+`kill`, `poll` and `signal`. Those six have no contracts, so a proved build of
+the whole crate is impossible today, which is why `--unproved` exists. The other
+syscalls the shell tool needs — `pipe`, `read`, `close`, `dup2`, `exit_group` —
+go through `std::os::linux`, which states a contract for each. Everything else in the crate is written to be checkable,
 and `docs/06-verification.md` says exactly what is and is not established.
 
 ## 3. Run it

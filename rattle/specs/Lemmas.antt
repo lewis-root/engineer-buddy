@@ -1,0 +1,40 @@
+-- Copyright 2026 Buddy Code contributors
+-- SPDX-License-Identifier: MIT
+--
+-- Lemmas about `specs.All`, the property that every element of a list holds.
+-- A proof needs two facts: a prefix keeps the property, and appending one item
+-- that has it keeps it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from Rattle.buddy.specs use All
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from native.List use get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub length-take-at-most : {A : Type 0} (count : ℕ) (items : List A)
+    → length (take count items) ≤ count
+length-take-at-most zero _ = omega
+length-take-at-most (suc _) [] = omega
+length-take-at-most (suc count) (_ ∷ rest) = omega (length-take-at-most count rest)
+
+-- A prefix keeps the property: an item that a `take` finds is one the whole
+-- list finds at the same index, because a `take` that long reaches it.
+abbrev pub All-take : {A : Type 0} (count : ℕ) (items : List A) (Holds : A → Type 0)
+    → All items Holds → All (take count items) Holds
+All-take count items Holds known index item found =
+    known index item
+        (sym (at_take items count index
+                (omega only (at_bound (take count items) index found, length-take-at-most count items)))
+            ∙ found)
+
+-- One more item keeps the property when that item has it too.
+abbrev pub All-snoc : {A : Type 0} (items : List A) (Holds : A → Type 0) (value : A)
+    → All items Holds → Holds value → All (items ++ [ value ]) Holds
+All-snoc [] Holds value _ holds zero item found = subst Holds (cc only found) holds
+All-snoc [] Holds value _ holds (suc _) item found = absurd (cc only found)
+All-snoc (first ∷ rest) Holds value known holds zero item found =
+    subst Holds (cc only found) (known zero first refl)
+All-snoc (first ∷ rest) Holds value known holds (suc index) item found =
+    All-snoc rest Holds value (λ at item at-found. known (suc at) item at-found) holds index item found

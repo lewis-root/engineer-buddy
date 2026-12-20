@@ -53,10 +53,28 @@ marked *absent* and the function-pointer row.
 The shell tool is the heart of a coding agent: every `bash` call, every test
 run, every `git` command goes through it. Rattle's library has no way to start a
 process, so the port does what the language's own documentation describes for
-this case: it declares the system calls it needs in one `extern "C"` module,
-`rattle/src/spawn.rt` (`fork`, `execve`, `dup2`, `pipe`, `poll`, `waitpid`,
-`kill`, `read`, `write`, `close`, `_exit`), and everything above it — timeouts,
-output caps, the approval gate, the digest the model sees — stays in Rattle.
+this case: it declares the system calls it needs, and everything above them —
+timeouts, output caps, the approval gate, the digest the model sees — stays in
+Rattle.
+
+The declaration is smaller than it first was. `std::os::linux` does wrap five of
+the eleven calls, and each wrapper carries a contract that names its syscall, so
+those five are calls into proved code rather than axioms:
+
+| call | through | what the wrapper takes |
+| --- | --- | --- |
+| `pipe` | `linux::pipe` | eight bytes, which `spawn::pipe_fds` decodes into the pair |
+| `read` | `linux::read` | a file descriptor and a `&mut [u8]` |
+| `close` | `linux::close` | a file descriptor |
+| `dup2` | `linux::dup2` | two file descriptors |
+| `_exit` | `linux::exit_group` | a status, and it returns `!` |
+
+What is left is six lines in `rattle/src/os.rt`, and no other file declares a
+foreign function: `fork`, `execve`, `waitpid`, `kill`, `poll`, `signal`. None of
+the first five is among the syscalls `std::os::linux` generates, and `signal`
+cannot be wrapped at all: Rattle has no cast from a function to an integer, so
+the handler is declared as `extern "C" fn(i32)` and the ABI supplies its
+address.
 
 The cost is documented by the compiler's own docs, not by me: "A program that
 calls a foreign function takes its contract as an axiom, and no theorem covers
@@ -80,5 +98,7 @@ contracts are written; the prover exists (stage 2 and up are built, see
 `11-native-build.md`), and asked to produce a proved executable it refuses:
 `error: this step's executable has no verdict, so it needs --unproved`. A
 verdict needs contracts the prover can discharge and proofs in `proofs/Lib.antt`
-for each goal, and the `extern "C"` boundary in `spawn.rt` and `signals.rt`
-means no theorem covers the executable even when every pure module has one.
+for each goal, and the six `extern "C"` declarations in `os.rt` mean no theorem
+covers the executable even when every pure module has one. The prover's own
+message names exactly those six and nothing else, which is the closest thing to
+a receipt this boundary can give: every other module in the crate has a verdict.

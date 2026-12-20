@@ -1,0 +1,58 @@
+// os.rt — the crate's whole foreign boundary.
+//
+// Rattle's std exposes a syscall only when a `.antt` under `core/specs` says
+// what it does, and then the call carries a contract instead of an axiom. Of
+// the eleven calls the shell tool and the interrupt flag need, five have such a
+// wrapper and are made through `std::os::linux` instead of here:
+//
+//   pipe    -> std::os::linux::pipe        (a pair of i32s in eight bytes)
+//   read    -> std::os::linux::read        (a byte slice, a length)
+//   close   -> std::os::linux::close
+//   dup2    -> std::os::linux::dup2
+//   _exit   -> std::os::linux::exit_group  (and `std::process::exit`)
+//
+// The six below have no wrapper: `fork`, `execve`, `waitpid`, `kill` and
+// `poll` are not among the generated syscalls, and `signal` has no safe form at
+// all. They stay `unsafe extern "C"`, so the prover treats them as axioms and
+// refuses a verdict for any function that reaches them. Keeping them in one
+// file is the whole point of this module: everything the crate assumes about
+// the kernel is here, in six lines, and no other file declares one.
+//
+// Fork rules honoured by the caller: the child immediately execs, it never
+// returns to Rattle code, and the caller is single-threaded.
+
+#![dialect(Rust)]
+
+use std::ffi::c_char;
+
+#[repr(C)]
+pub struct PollFd {
+    pub fd: i32,
+    pub events: i16,
+    pub revents: i16,
+}
+
+unsafe extern "C" {
+    /// Splits the caller into two processes that differ only in the result.
+    /// The child must not touch Rattle's heap, which the parent still owns.
+    pub fn fork() -> i32;
+
+    /// Replaces the calling process's image. On success it does not return, so
+    /// a return value is always a failure.
+    pub fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> i32;
+
+    /// Waits for one child and writes the raw wait status, which
+    /// `spawn::exit_code` decodes.
+    pub fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+
+    /// Signals a child. The only use is SIGKILL after a timeout.
+    pub fn kill(pid: i32, signal: i32) -> i32;
+
+    /// Waits for one of the given descriptors to be ready, up to a timeout.
+    pub fn poll(fds: *mut PollFd, count: u64, timeout_ms: i32) -> i32;
+
+    /// Installs a handler for one signal. Rattle has no function-to-integer
+    /// cast, so the handler is typed as the pointer it is and the ABI does the
+    /// rest.
+    pub fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+}
