@@ -1,0 +1,10 @@
+# Another Bazel module that uses the Rattle rules.
+#
+# Point `local_path_override` at your checkout of anthropics/rattle. The path
+# below is the one used for this project; change it if yours differs.
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "/workspace/rattle-src/rattle",
+)

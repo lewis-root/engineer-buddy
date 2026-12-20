@@ -1,3 +1,4 @@
+# Original (JavaScript) implementation
 node_modules/
 *.log
 .env
@@ -6,3 +7,7 @@ node_modules/
 coverage/
 .buddy/
 scripts/*-frames/
+
+# Rattle port
+build/
+target/

@@ -1,0 +1,27 @@
+# Buddy Code (Rattle) — build rules.
+#
+# The crate is a Rust-dialect Rattle program, so the compiler proves memory
+# safety for every module without handwritten proofs. `spawn` is the one
+# module listed as `unproved`: it declares the libc imports (fork/execve/poll)
+# that Rattle's library does not provide, and those import contracts are axioms.
+# The binary therefore has a conditional verdict, which is why it names them in
+# `axioms`.
+
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
+
+rattle_binary(
+    name = "buddy",
+    deps = ["@rattle//library/std"],
+    # Empty is enough for libc: the image already links it.
+    cc_deps = [],
+    axioms = ["spawn"],
+    unproved = ["spawn"],
+    o3 = True,
+)
+
+# The crate's `#[test]` functions. `buddy.tests` is the test library that the
+# binary rule declares alongside the crate.
+rattle_test(
+    name = "buddy_test",
+    crate = ":buddy.tests",
+)

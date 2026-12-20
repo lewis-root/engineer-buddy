@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-11-28T22:24:06.575Z",
+  "kind": "local-test-baseline",
+  "git": {
+    "commit": "a2d8707a6920abc8a7d233c34b8ee1194de34ba9",
+    "contentDirtyIgnoringFileModes": true
+  },
+  "environment": {
+    "platform": "linux",
+    "architecture": "x64",
+    "node": "v20.20.2",
+    "npm": {
+      "available": true,
+      "version": "10.8.2"
+    },
+    "bwrap": {
+      "available": false,
+      "version": null
+    },
+    "prlimit": {
+      "available": true,
+      "version": "prlimit from util-linux 2.41.5"
+    },
+    "socat": {
+      "available": true,
+      "version": "socat by Gerhard Rieger and contributors - see www.dest-unreach.org"
+    },
+    "docker": {
+      "available": false,
+      "version": null
+    },
+    "ffmpeg": {
+      "available": false,
+      "version": null
+    },
+    "ffprobe": {
+      "available": false,
+      "version": null
+    }
+  },
+  "test": {
+    "command": "npm test",
+    "exitCode": 0,
+    "error": null,
+    "elapsedMs": 78754,
+    "summaryPresent": true,
+    "tests": 1659,
+    "suites": 45,
+    "pass": 1652,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 7,
+    "todo": 0,
+    "skippedTests": [
+      {
+        "name": "isolated protocol fixture cannot see host marker, secret or host localhost; promotion is separately approved",
+        "reason": "not specified"
+      },
+      {
+        "name": "offline verification runs in a copy without host home, env, or reachable host localhost",
+        "reason": "not specified"
+      },
+      {
+        "name": "offline verification reports failures and enforces timeout",
+        "reason": "not specified"
+      },
+      {
+        "name": "db: live sqlite — schema, select, read-mode write refusal, approved write, params",
+        "reason": "node:sqlite requires Node.js 22.5 or newer"
+      },
+      {
+        "name": "db: fresh create + native read-only enforcement surfaces honestly",
+        "reason": "node:sqlite requires Node.js 22.5 or newer"
+      },
+      {
+        "name": "db: sqliteSchema caps tables and lists views",
+        "reason": "node:sqlite requires Node.js 22.5 or newer"
+      },
+      {
+        "name": "browser: LIVE headless run against a local file:// page",
+        "reason": "no global playwright on this machine"
+      }
+    ]
+  },
+  "scope": {
+    "liveModelProbes": false,
+    "securityAudit": false,
+    "note": "Test success does not certify model quality, isolation, deployment, or support for skipped capabilities."
+  }
+}

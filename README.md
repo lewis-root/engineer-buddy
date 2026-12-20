@@ -264,3 +264,26 @@ buddy run-auto "fix the tests"       # plan until done, verify every item
 ## License
 
 MIT. Created and maintained by [Lewis](https://github.com/lewiseinstein15-Tech).
+
+## Rattle port
+
+This repository also holds **Buddy Rattle**: a from-scratch reimplementation of
+the same agent in [Rattle](https://github.com/anthropics/rattle), a Rust-like
+dependently-typed language, with a proof for every function of the ported crate.
+
+- [README.rattle.md](README.rattle.md) — what the port is, how to build it, what is proved
+- [docs/06-verification.md](docs/06-verification.md) — what the prover checked, and what it did not
+- [docs/08-benchmarks.md](docs/08-benchmarks.md) — original against Rattle, measured
+- [docs/10-limitations.md](docs/10-limitations.md) — what is still missing
+
+The original JavaScript implementation above is unchanged and remains the
+production implementation. The Rattle tree lives beside it — `rattle/` (sources,
+specs, proofs), `scripts/` (build, prove, test), `tests/*.mjs` (CLI, end-to-end,
+approval and signal suites), `bench/`, and `docs/0*-*.md` — and `original/` holds
+a byte-identical snapshot of this implementation at upstream `d69162f` (v0.78.0).
+
+What is proved, in one line: all 23 modules of the ported crate, and one
+whole-crate theorem written by `scripts/rattle-prove.sh --theorem`. What is not:
+an *executable verdict*, because a verdict also links the theorems of the seven
+library crates below and names the six foreign declarations in `os.rt` as axioms
+(`docs/06-verification.md` §5.3). The port's config is `buddy.config.rattle.json`.

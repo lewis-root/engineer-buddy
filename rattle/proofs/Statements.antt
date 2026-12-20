@@ -1,0 +1,68 @@
+-- Copyright 2026 Buddy Code contributors
+-- SPDX-License-Identifier: MIT
+--
+-- The one statement in the crate that needs a proof by hand:
+--
+--     waitpid(pid, &raw mut status, 0)
+--
+-- makes a raw pointer from a local, and no rule of the library covers that
+-- shape, so the prover asks for the statement's own proof. `Lib.antt`
+-- re-exports it, because a proof in a second file counts only when `Lib.antt`
+-- exports it.
+
+from RattleGenerated.Prelude use ThisTarget, [], ◌∷◌, ◌≡◌
+
+mod Statements {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.buddy.crate.needs use spawn-spawn_capture-subject,
+    spawn-spawn_capture-address_of-status-goal, spawn-spawn_capture-address_of-status-before,
+    spawn-spawn_capture-address_of-status-after, spawn-spawn_capture-hypothesis-status
+from Rattle.core.contracts use iter-mapping-Map-read-Hidden
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleAssertions.Shares use whole
+from RattleLanguage.Syntax use Ty, raw_pointer, i32
+from RattleLanguage.Value use ptr
+from RattleOwnership.Builtin {𝓁} use HasBuiltins, Scalar
+from RattleOwnership.Meaning {𝓁} use place
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Places.Typing use place_non_null
+from RattleSep.Statements.Pointers {𝓁} use addressing_raw
+from RattleSep.Statements.Scalars use as_raw
+from RattleSep.Statements.Steps {𝓁} use arriving
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, itself, mono, same, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in
+from RattleTypes.Observing use observed_mono
+from RattleTyping.Entry {𝓁} use Entry
+from std.Path use refl
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄
+    ⦃iter-mapping-Map-read : iter-mapping-Map-read-Hidden {𝓁}⦄
+    ⦃string-String-read : string-String-read-Hidden {𝓁}⦄ where
+  pub spawn-spawn_capture-address_of-status :
+      (e : Entry spawn-spawn_capture-subject)
+        → spawn-spawn_capture-address_of-status-goal e
+  spawn-spawn_capture-address_of-status e h frame s = do
+    let old = (spawn-spawn_capture-address_of-status-before e h).status
+    let int32 = Scalar (Ty.int i32)
+    let pointer = ptr old.address
+    bytes ← obtain (spawn-spawn_capture-hypothesis-status {𝓁}) itself
+    have [ (spawn-spawn_capture-hypothesis-status {𝓁}) ] [ "status", "owned" ] itself
+    is_place ← learn [ "status" ] (points_place (concrete_of int32) whole old.address bytes)
+    addressing_raw refl refl (as_raw (place_non_null is_place))
+    have [ "status", "owned" ] [ "status" ]
+        (choosing _ bytes itself ⨾ same (place int32 old.model old.address))
+    have [] [ "pointer" ] (scalar_in raw_pointer pointer)
+    arriving (spawn-spawn_capture-address_of-status-after e h
+        record { status = old.model; value = (scalar_model pointer, pointer) })
+        [ "requires", "status", "pointer" ] refl
+        (mono (observed_mono λ _ _. (refl, record { lower = tt })) (mono itself alone)) itself tt
