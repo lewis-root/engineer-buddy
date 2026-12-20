@@ -141,7 +141,7 @@ test('renderSandboxStatus: off shows the way in; on names netns + home; degraded
   const on = renderSandboxStatus(ctx);
   assert.match(on, /sandbox: ON/);
   assert.match(on, /off \(netns: unshare -rn\)/);
-  assert.match(on, /\.buddy\/sandbox\/home \(empty sandbox dir/);
+  assert.match(on.replace(/\\/g, '/'), /\.buddy\/sandbox\/home \(empty sandbox dir/);
 
   const degraded = makeSandboxContext(tmpRoot(), { platform: 'linux', probe: () => ({ status: 1 }) });
   degraded.enabled = true;
@@ -178,7 +178,7 @@ test('makeSandboxContext with a failed probe: enabled still restricts HOME, pref
   ctx.enabled = true;
   const o = ctx.spawnOverrides();
   assert.equal(o.prefix, null, 'no netns without a verified probe');
-  assert.ok(o.env.HOME.endsWith('sandbox/home'), 'HOME restriction survives degradation');
+  assert.ok(o.env.HOME.replace(/\\/g, '/').endsWith('sandbox/home'), 'HOME restriction survives degradation');
   assert.equal(ctx.capability.ok, false);
 });
 

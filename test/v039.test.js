@@ -83,10 +83,12 @@ test('parsePluginSource: github shorthand, full URL, local path, bundled pack', 
   const url = parsePluginSource('https://gitlab.com/g/some-plugin.git', { exists: () => false });
   assert.equal(url.kind, 'repo');
   assert.equal(url.name, 'some-plugin');
-  const p = parsePluginSource('/tmp/real-dir', { exists: (x) => x === '/tmp/real-dir' });
+  // path.resolve is what parsePluginSource applies, so the fixture must too.
+  const localDir = path.resolve('/tmp/real-dir');
+  const p = parsePluginSource('/tmp/real-dir', { exists: (x) => x === localDir });
   assert.equal(p.kind, 'path');
   assert.equal(p.isGit, false);
-  const gitPath = parsePluginSource('/tmp/real-dir', { exists: (x) => x === '/tmp/real-dir' || x === '/tmp/real-dir/.git' });
+  const gitPath = parsePluginSource('/tmp/real-dir', { exists: (x) => x === localDir || x === path.join(localDir, '.git') });
   assert.equal(gitPath.isGit, true);
   const pack = parsePluginSource('pack-python', { exists: (x) => x.endsWith('packs/pack-python') || x.endsWith('packs' + path.sep + 'pack-python') });
   assert.equal(pack.kind, 'bundled');

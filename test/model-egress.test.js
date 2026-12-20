@@ -4,7 +4,8 @@ import { createModelEgress } from '../src/workers/model-egress.js';
 function privateSocket() { const d=fs.mkdtempSync(path.join(os.tmpdir(),'buddy-egress-'));fs.chmodSync(d,0o700);return path.join(d,'s'); }
 function call(socket, {url='/v1/chat/completions',method='POST',body='{}',headers={}}={}) {return new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path:url,method,headers:{'content-type':'application/json',...headers}},res=>{let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text}));});req.on('error',reject);req.end(body);});}
 function fakeHttps(capture, status=200) {return (url, options, cb)=> {const chunks=[]; const w=new Writable({write(c,e,done){chunks.push(c);done();},final(done){ capture.push({url:String(url),options,body:JSON.parse(Buffer.concat(chunks))});const r=new PassThrough();r.statusCode=status;r.headers={'content-type':'application/json','set-cookie':'private'};cb(r);r.end(status===200 ? '{"choices":[]}' : 'redirect body');done();}});return w;};}
-test('model egress forwards only approved endpoint and model with host-held credential', async()=>{
+const POSIX_ONLY = process.platform === 'win32' ? 'model egress requires POSIX socket permissions' : false;
+test('model egress forwards only approved endpoint and model with host-held credential', {skip:POSIX_ONLY}, async()=>{
  const capture=[], sock=privateSocket(); const proxy=await createModelEgress({socketPath:sock,baseUrl:'https://models.example/api/v1',apiKey:'TOP_SECRET_CANARY',model:'example-model',maxRequests:5,request:fakeHttps(capture)});
  try {
   assert.equal((await call(sock,{url:'/v1/models'})).status,403);
@@ -16,7 +17,7 @@ test('model egress forwards only approved endpoint and model with host-held cred
   assert.equal(proxy.requestCount,3);
  } finally {await proxy.close();} assert.equal(fs.existsSync(sock),false);
 });
-test('request budget and redirects fail closed',async()=>{
+test('request budget and redirects fail closed',{skip:POSIX_ONLY},async()=>{
  const capture=[], sock=privateSocket();const proxy=await createModelEgress({socketPath:sock,baseUrl:'https://models.example/v1',apiKey:'key',model:'m',maxRequests:1,request:fakeHttps(capture,302)});
  try {assert.equal((await call(sock,{body:JSON.stringify({model:'m',messages:[]})})).status,502);assert.equal((await call(sock,{body:JSON.stringify({model:'m',messages:[]})})).status,429);assert.equal(capture.length,1);}finally{await proxy.close();}
 });

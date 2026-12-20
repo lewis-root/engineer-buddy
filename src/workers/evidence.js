@@ -4,10 +4,14 @@ import { execFileSync } from 'node:child_process';
 import { isSecretPath } from '../tools/local.js';
 import { isAgentDeniedPath } from '../harness/scaffold.js';
 
-/** Git reports --show-toplevel with POSIX separators; realpath uses native
- *  ones. Compare normalized so the root check holds on every platform. */
+/** Git reports --show-toplevel with POSIX separators and sometimes an 8.3
+ *  short name; fs.realpathSync returns the native long form. Compare canonical
+ *  paths so the root check holds on every platform. */
+const canonical = (p) => {
+  try { return fs.realpathSync.native(p); } catch { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }
+};
 const samePath = (a, b) => {
-  const norm = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const norm = (p) => { const r = canonical(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
   return norm(a) === norm(b);
 };
 

@@ -14,13 +14,12 @@ import { runDoctorChecks, renderDoctorChecks } from '../src/doctor.js';
 
 const REPL_SRC = await readFile(new URL('../src/terminal/repl.js', import.meta.url), 'utf8');
 
-function sh(cmd, cwd) {
-  const win = process.platform === 'win32';
-  return execFileSync(
-    win ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh',
-    win ? ['/d', '/s', '/c', cmd] : ['-c', cmd],
-    { cwd, encoding: 'utf8', timeout: 20000 },
-  );
+// Argument arrays, never a command line: cmd.exe rewrites quotes, and a quoted
+// Windows path reaches git with the quotes attached ("cannot mkdir ... Invalid
+// argument").
+const GIT_ID = ['-c', 'user.email=t@t', '-c', 'user.name=t'];
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function tmp() {
@@ -33,12 +32,14 @@ function makeGitFixture() {
   const origin = path.join(base, 'origin.git');
   const seed = path.join(base, 'seed');
   const work = path.join(base, 'work');
-  sh(`git init --bare -b main "${origin}"`);
-  sh(`git clone -q "${origin}" "${seed}"`);
+  git(['init', '--bare', '-b', 'main', origin]);
+  git(['clone', '-q', origin, seed]);
   fs.writeFileSync(path.join(seed, 'README.md'), 'seed\n');
-  sh('git add README.md && git -c user.email=t@t -c user.name=t commit -qm seed && git push -q -u origin main', seed);
-  sh(`git clone -q "${origin}" "${work}"`);
-  sh('git -c user.email=t@t -c user.name=t commit -q --allow-empty -m marker', work);
+  git(['add', 'README.md'], seed);
+  git([...GIT_ID, 'commit', '-qm', 'seed'], seed);
+  git(['push', '-q', '-u', 'origin', 'main'], seed);
+  git(['clone', '-q', origin, work]);
+  git([...GIT_ID, 'commit', '-q', '--allow-empty', '-m', 'marker'], work);
   return { base, origin, seed, work };
 }
 
@@ -60,9 +61,11 @@ describe('doctor: workspace ECC checks', () => {
   test('untracked file that exists upstream → FAIL naming the file (the laptop lesson)', async () => {
     const { seed, work } = makeGitFixture();
     fs.writeFileSync(path.join(seed, 'shipped.txt'), 'shipped remotely\n');
-    sh('git add shipped.txt && git -c user.email=t@t -c user.name=t commit -qm add-shipped && git push -q', seed);
+    git(['add', 'shipped.txt'], seed);
+    git([...GIT_ID, 'commit', '-qm', 'add-shipped'], seed);
+    git(['push', '-q'], seed);
     fs.writeFileSync(path.join(work, 'shipped.txt'), 'local draft\n'); // untracked collision
-    sh('git fetch -q', work); // the doctor reads the LOCAL upstream ref — fetch like a real user would before a pull
+    git(['fetch', '-q'], work); // the doctor reads the LOCAL upstream ref — fetch like a real user would before a pull
     const checks = await runDoctorChecks(work);
     const c = checks.find((x) => x.name === 'untracked-collision');
     assert.equal(c.level, 'fail');
@@ -77,8 +80,10 @@ describe('doctor: workspace ECC checks', () => {
     const { seed, work } = makeGitFixture();
     fs.writeFileSync(path.join(work, 'README.md'), 'dirty local edit\n');
     fs.writeFileSync(path.join(seed, 'README.md'), 'changed upstream too\n');
-    sh('git add README.md && git -c user.email=t@t -c user.name=t commit -qm upstream-change && git push -q', seed);
-    sh('git fetch -q', work);
+    git(['add', 'README.md'], seed);
+    git([...GIT_ID, 'commit', '-qm', 'upstream-change'], seed);
+    git(['push', '-q'], seed);
+    git(['fetch', '-q'], work);
     const checks = await runDoctorChecks(work);
     const c = checks.find((x) => x.name === 'dirty-collision');
     assert.equal(c.level, 'warn');
@@ -102,7 +107,8 @@ describe('doctor: workspace ECC checks', () => {
   test('stashes parked → info with the review command; ollama enabled but dead → warn, chain survives', async () => {
     const { work } = makeGitFixture();
     fs.writeFileSync(path.join(work, 'wip.txt'), 'wip\n');
-    sh('git add wip.txt && git stash push -q -u -m "laptop drafts"', work);
+    git(['add', 'wip.txt'], work);
+    git(['stash', 'push', '-q', '-u', '-m', 'laptop drafts'], work);
     const checks = await runDoctorChecks(work, { ollamaEnabled: true, ollamaUrl: 'http://127.0.0.1:59999' });
     const st = checks.find((x) => x.name === 'stash');
     const ol = checks.find((x) => x.name === 'ollama');
