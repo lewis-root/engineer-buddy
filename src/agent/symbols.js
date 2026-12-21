@@ -20,9 +20,17 @@ import path from 'node:path';
 import { LocalRepo } from '../tools/repo.js';
 
 const CODE_EXT = new Set([
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'go', 'rs', 'java', 'rb', 'php',
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'go', 'rs', 'rt', 'java', 'rb', 'php',
   'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'kt',
 ]);
+
+// Rattle files declare `#![dialect(Rust)]`, so their declarations read like
+// Rust's. The patterns are shared; the language identity is not — `rt` stays
+// its own key, so a definition is never reported as Rust.
+const RUST_DIALECT = [
+  { re: /(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/, kind: 'function' },
+  { re: /(?:^|\s)(?:pub\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)/, kind: 'type' },
+];
 
 // Def patterns at ANY indent (the map only takes indent-0; navigation wants
 // nested helpers too). `kind` tags the output.
@@ -36,10 +44,8 @@ const DEF_PATTERNS = {
     { re: /(?:^|\s)class\s+(\w+)/, kind: 'class' },
   ],
   go: [{ re: /(?:^|\s)func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/, kind: 'function' }],
-  rs: [
-    { re: /(?:^|\s)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/, kind: 'function' },
-    { re: /(?:^|\s)(?:pub\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)/, kind: 'type' },
-  ],
+  rs: RUST_DIALECT,
+  rt: RUST_DIALECT,
 };
 
 const langOf = (rel) => {

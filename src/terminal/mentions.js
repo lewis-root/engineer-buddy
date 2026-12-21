@@ -17,7 +17,7 @@ const ESC = '\x01';
 const MENTION_RE = /(?:^|[\s(])@([\w.][\w./-]*)/g;
 const FENCE_LANG = {
   js: 'js', mjs: 'js', cjs: 'js', jsx: 'jsx', ts: 'ts', tsx: 'tsx', py: 'python',
-  go: 'go', rs: 'rust', rb: 'ruby', java: 'java', sh: 'bash', bash: 'bash',
+  go: 'go', rs: 'rust', rt: 'rattle', rb: 'ruby', java: 'java', sh: 'bash', bash: 'bash',
   json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', toml: 'toml',
   html: 'html', css: 'css', sql: 'sql',
 };

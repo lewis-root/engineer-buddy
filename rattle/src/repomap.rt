@@ -36,7 +36,7 @@ pub fn is_code(path: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         ext.as_str(),
-        "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "py" | "go" | "rs" | "java" | "rb" | "php" | "c" | "h" | "cpp" | "hpp" | "cs" | "swift" | "kt"
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "py" | "go" | "rs" | "rt" | "java" | "rb" | "php" | "c" | "h" | "cpp" | "hpp" | "cs" | "swift" | "kt"
     )
 }
 
@@ -296,6 +296,17 @@ mod tests {
         assert_eq!(found[0].signature, "add(a, b)");
         assert_eq!(found[1].signature, "Store");
         assert_eq!(found[2].signature, "LIMIT");
+    }
+
+    #[test]
+    fn rattle_sources_are_recognised() {
+        // A .rt file declares its dialect inside the file; the extension decides
+        // the language, so it must be indexed without borrowing the .rs name.
+        assert!(is_code("a.rt"));
+        let rattle = symbols("a.rt", "pub fn build(root: &str) -> String {\n}\npub struct Map {}\n");
+        assert_eq!(rattle.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["build", "Map"]);
+        let rust = symbols("a.rs", "pub fn build(root: &str) -> String {\n}\npub struct Map {}\n");
+        assert_eq!(rust.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["build", "Map"]);
     }
 
     #[test]
