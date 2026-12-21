@@ -41,6 +41,18 @@ test('mentions: expand — file content rides in a labeled fence', () => {
   assert.equal(ex.attached[0].lines, 1);
 });
 
+test('mentions: a Rattle source attaches under its own language, not Rust', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'rattle'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'rattle', 'map.rt'), 'pub fn build() {}\n');
+  fs.writeFileSync(path.join(root, 'rattle', 'map.rs'), 'pub fn build() {}\n');
+  const rt = expandMentions('@rattle/map.rt', { root });
+  assert.match(rt.block, /````rattle/);
+  assert.doesNotMatch(rt.block, /````rust/);
+  const rs = expandMentions('@rattle/map.rs', { root });
+  assert.match(rs.block, /````rust/, 'Rust attachments keep their tag');
+});
+
 test('mentions: missing file → honest error note, not a crash', () => {
   const ex = expandMentions('read @nope/ghost.js now', { root: tmpRoot() });
   assert.equal(ex.attached.length, 1);

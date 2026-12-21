@@ -129,6 +129,21 @@ test('tools registered: symbol_search / go_to_def / find_refs / impact answer co
   assert.match(await tools2.impact.run({ symbol: 'noSuchThing' }), /ERROR/);
 });
 
+test('Rattle sources: .rt defs are indexed and find_refs reaches them', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buddy-rt-'));
+  fs.mkdirSync(path.join(root, 'rattle', 'src'), { recursive: true });
+  const map = '#![dialect(Rust)]\n\npub fn build(root: &str) -> String {\n    helper()\n}\npub struct Map {}\n';
+  fs.writeFileSync(path.join(root, 'rattle', 'src', 'map.rt'), map);
+  fs.writeFileSync(path.join(root, 'rattle', 'src', 'main.rt'), 'pub fn main() {\n    build(".")\n}\n');
+
+  assert.deepEqual(extractDefs('rattle/src/map.rt', map).map((d) => `${d.name}:${d.kind}`), ['build:function', 'Map:type']);
+  const idx = buildSymbolIndex(root);
+  assert.ok(idx.defs.some((d) => d.file === 'rattle/src/map.rt' && d.name === 'build'), 'the index walks .rt files');
+
+  const tools = Object.fromEntries(buildLocalTools({ scope: new LocalScope(root) }).map((t) => [t.name, t]));
+  assert.match(await tools.find_refs.run({ symbol: 'build' }), /rattle\/src\/main\.rt:\d+/);
+});
+
 test('provider caches and refreshes (TTL discipline like the repo map)', () => {
   const root = tmpRepo();
   const provider = createSymbolIndexProvider(root, { ttlMs: 50 });

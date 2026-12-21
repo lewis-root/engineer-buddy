@@ -1152,7 +1152,7 @@ export function buildLocalTools({ scope, bashTimeoutMs = 180000, todoState = { l
       render: (a) => `find_refs ${a?.symbol}`,
       run: async ({ symbol } = {}) => {
         if (!symbol) return 'ERROR: symbol required';
-        const { hits, files, truncated } = findRefsIn(scope.list('', { max: 900, maxDepth: 8 }).filter((f) => /\.(js|mjs|cjs|jsx|ts|tsx|py|go|rs)$/.test(f)), scope.root, String(symbol));
+        const { hits, files, truncated } = findRefsIn(scope.list('', { max: 900, maxDepth: 8 }).filter((f) => /\.(js|mjs|cjs|jsx|ts|tsx|py|go|rs|rt)$/.test(f)), scope.root, String(symbol));
         if (!hits.length) return `(no references to "${symbol}" in code files)`;
         const lines = hits.map((h) => `${h.file}:${h.line}: ${h.text}`);
         return `${hits.length} reference${hits.length === 1 ? '' : 's'} across ${files} file${files === 1 ? '' : 's'}${truncated ? ' (capped — narrow with fs_search if needed)' : ''}:\n${lines.join('\n')}`;

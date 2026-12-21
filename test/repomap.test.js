@@ -71,6 +71,15 @@ test('repomap: signatures keep parameters and trim language keywords', () => {
   assert.deepEqual(extractSymbolDetails('m/d.rs', RS_SAMPLE).map((d) => d.signature), ['run()', 'Config']);
 });
 
+test('repomap: Rattle (.rt) sources are recognised, and .rs output is unchanged', () => {
+  // A Rattle file declares #![dialect(Rust)] inside the file; the extension
+  // decides the language, so .rt is indexed without borrowing the .rs name.
+  const RT_SAMPLE = '#![dialect(Rust)]\n\npub fn run() {}\npub struct Cfg {}\npub enum Mode {}\npub trait Step {}\n';
+  assert.deepEqual(extractSymbols('rattle/a.rt', RT_SAMPLE), ['run', 'Cfg', 'Mode', 'Step']);
+  assert.deepEqual(extractSymbolDetails('rattle/a.rt', RT_SAMPLE).map((d) => d.signature), ['run()', 'Cfg', 'Mode', 'Step']);
+  assert.deepEqual(extractSymbols('m/d.rs', RS_SAMPLE), ['run', 'Config'], 'Rust output is unchanged');
+});
+
 test('repomap: build on a real temp tree — paths, symbols, caps', () => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'src'), { recursive: true });
