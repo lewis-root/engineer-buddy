@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { rattleLanguage, isRattle, rtFenceTag, extOf, RT_TABLE } from '../src/agent/language.js';
+import { rattleLanguage, isRattle, rtFenceTag, extOf, RT_TABLE, signatureClauseMatches } from '../src/agent/language.js';
 import { expandMentions } from '../src/terminal/mentions.js';
 import { extractDefs, findRefsIn } from '../src/agent/symbols.js';
 import { extractSymbols } from '../src/agent/repomap.js';
@@ -123,4 +123,68 @@ test('rattle: answers match the Linguist fork itself', { skip: process.env.LINGU
   });
   assert.deepEqual(JSON.parse(out), CASES.map((c) => c.want));
   for (const c of CASES) assert.equal(rattleLanguage(c.content), c.want, c.name);
+});
+
+test('rattle: the signature scanner answers exactly like the regex it replaces', () => {
+  const re = new RegExp(RT_TABLE.rules[8], 'm');
+  let seed = 0x9e3779b9;
+  const rnd = () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const tokens = ['fn', 'fn ', 'fn(', '(', ')', '()', '->', 'requires', 'ensures', '{', '}', '\n', ' ', 'x', '1', '_', 'requires_', 'xrequires', 'requiresx', '\t', '\r', '#', '[', ']', ',', ':', ';', '->x', 'é'];
+  for (let n = 0; n < 50000; n++) {
+    let sample = '';
+    const parts = 1 + Math.floor(rnd() * 18);
+    for (let i = 0; i < parts; i++) sample += tokens[Math.floor(rnd() * tokens.length)];
+    assert.equal(signatureClauseMatches(sample), re.test(sample), JSON.stringify(sample));
+  }
+});
+
+test('rattle: adversarial single-line input no longer backtracks quadratically', () => {
+  const timed = (kb) => {
+    const sample = 'fn '.repeat(Math.floor((kb * 1024) / 3)).slice(0, RT_TABLE.considerBytes);
+    const start = process.hrtime.bigint();
+    signatureClauseMatches(sample);
+    return Number(process.hrtime.bigint() - start) / 1e6;
+  };
+  const times = [3, 6, 12, 25, 50].map(timed);
+  for (const [i, ms] of times.entries()) assert.ok(ms < 200, `${[3, 6, 12, 25, 50][i]} KB took ${ms}ms`);
+  // The old regex grew ~4x per doubling up to ~660 ms at 50 KB. Allow noise,
+  // but not a quadratic curve: 50 KB must stay within a small multiple of 12 KB.
+  assert.ok(times[4] < times[2] * 20 + 5, `12 KB ${times[2]}ms -> 50 KB ${times[4]}ms looks super-linear`);
+});
+
+test('rattle: multibyte content is measured in bytes at the 50 KB boundary', () => {
+  // 30,000 'é' are 30,000 characters but 60,000 bytes, so a marker after them is
+  // outside the byte window. The Ruby gem slices characters here and would see
+  // it; Buddy deliberately keeps the byte window (documented divergence).
+  assert.equal(rattleLanguage(`${'é'.repeat(30000)}\n#[total]\n`), null);
+  assert.equal(rattleLanguage(`${'é'.repeat(10000)}\n#[total]\n`), 'Rattle');
+});
+
+test('rattle: binary content is never Rattle', () => {
+  assert.equal(rattleLanguage('\u0000\u0001#[total]\n'), null);
+  assert.equal(rattleLanguage('\u0000'.repeat(9000) + '#[total]'), null);
+});
+
+test('rattle: a non-shell interpreter shebang outranks the Rattle rules', () => {
+  for (const line of ['#!/usr/bin/env python', '#!/usr/bin/perl', '#!/bin/fish', '#!/usr/bin/env node']) {
+    assert.equal(rattleLanguage(`${line}\n#[total]\n`), null, line);
+  }
+});
+
+test('rattle: shell shebang variants, including ash and env -S, are Shell', () => {
+  for (const line of ['#!/bin/sh', '#!/bin/bash', '#! /bin/sh', '#!/bin/zsh', '#!/usr/bin/env bash', '#!/usr/bin/env -S bash -e', '#!/bin/ash', '#!/bin/dash']) {
+    assert.equal(rattleLanguage(`${line}\necho hi\n`), 'Shell', line);
+    assert.equal(rtFenceTag(`${line}\necho hi\n`), 'bash', line);
+  }
+});
+
+test('rattle: a Rattle attribute at the top is not mistaken for a shebang', () => {
+  assert.equal(rattleLanguage('#![dialect(Rust)]\n'), 'Rattle');
+  assert.equal(rattleLanguage('#[total]\n'), 'Rattle');
 });

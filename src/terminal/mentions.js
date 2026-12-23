@@ -191,8 +191,9 @@ export function expandMentions(input, opts = {}) {
     } else {
       const ext = path.extname(a.path).slice(1).toLowerCase();
       // `.rt` is shared with React Templates and raytracer scenes, so the tag
-      // follows the content (rattle / bash for a shell shebang / none).
-      const lang = ext === 'rt' ? rtFenceTag(a.content) : (FENCE_LANG[ext] || '');
+      // follows the content (rattle / bash for a shell shebang / none). It was
+      // decided on the full file in attachOne, before truncation.
+      const lang = ext === 'rt' ? (a.fence ?? '') : (FENCE_LANG[ext] || '');
       lines.push(`@${a.path}:`, `\`\`\`\`${lang}`, a.content, '\`\`\`\`');
     }
   }
@@ -270,6 +271,10 @@ function attachOne(rel, { root, readCap, dirCap, maxFileBytes, maxImageBytes, bu
     return { path: rel, ok: false, error: e.message };
   }
   if (content.includes('\u0000')) return { path: rel, ok: false, error: 'binary file — not attached' };
+  // The fence follows the whole file. Deciding it on the truncated excerpt
+  // leaves a real Rattle source untagged when its first proof marker sits past
+  // the read cap, and disagrees with the repo map and symbol index.
+  const fence = path.extname(rel).slice(1).toLowerCase() === 'rt' ? rtFenceTag(content) : '';
   const room = Math.max(0, Math.min(readCap, budget));
   // Budget-bottleneck → skip. Truncation is for the PER-FILE cap only; a file
   // cut down to a stub by the total budget is noise, not context.
@@ -285,5 +290,6 @@ function attachOne(rel, { root, readCap, dirCap, maxFileBytes, maxImageBytes, bu
     lines: content.trimEnd().split('\n').length,
     bytes: Buffer.byteLength(cut, 'utf8'),
     content: cut + (truncated ? `\n…[truncated at ${room} chars of ${content.length}]` : ''),
+    fence,
   };
 }

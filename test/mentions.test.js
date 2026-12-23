@@ -158,3 +158,48 @@ test('mentions: image headers yield dimensions in the attachment card', () => {
   assert.match(out.block, /320×240/);
   assert.equal(out.images[0].width, 320);
 });
+
+test('mentions: a Rattle marker after the read cap still fences as rattle', () => {
+  const root = tmpRoot();
+  const body = `${'// filler line\n'.repeat(220)}#[total]\npub fn max() -> u8 { 1 }\n`;
+  fs.writeFileSync(path.join(root, 'late.rt'), body);
+  const r = expandMentions('@late.rt', { root });
+  assert.match(r.block, /````rattle/);
+  const attachment = r.attached.find((a) => a.path === 'late.rt');
+  assert.equal(attachment.ok, true);
+  assert.equal(attachment.fence, 'rattle');
+  assert.match(attachment.content, /truncated at 1600 chars/);
+});
+
+test('mentions: non-Rattle .rt files stay untagged', () => {
+  const root = tmpRoot();
+  fs.writeFileSync(path.join(root, 'view.rt'), '<div class="fiddle">{name}</div>\n');
+  fs.writeFileSync(path.join(root, 'scene.rt'), 'C 0,0,-5 0,0,1 70\nsp 0,0,0 1 255,0,0\n');
+  fs.writeFileSync(path.join(root, 'renamed.rt'), 'use std::fmt;\n\npub fn helper() {}\n');
+  for (const name of ['view.rt', 'scene.rt', 'renamed.rt']) {
+    const r = expandMentions(`@${name}`, { root });
+    assert.doesNotMatch(r.block, /````\w/, name);
+    assert.equal(r.attached.find((a) => a.path === name).fence, '', name);
+  }
+});
+
+test('mentions: a large .rt keeps the attachment cap and sends no more than before', () => {
+  const root = tmpRoot();
+  const body = `#[total]\n${'// padding\n'.repeat(600)}`;
+  fs.writeFileSync(path.join(root, 'big.rt'), body);
+  const r = expandMentions('@big.rt', { root });
+  const attachment = r.attached.find((a) => a.path === 'big.rt');
+  assert.equal(attachment.ok, true);
+  assert.match(r.block, /````rattle/);
+  assert.ok(attachment.content.length < body.length, 'payload must stay truncated');
+  assert.ok(attachment.bytes <= 1600, `bytes ${attachment.bytes} exceeded the read cap`);
+  assert.ok(attachment.content.length <= 1600 + 80, `payload ${attachment.content.length} grew`);
+});
+
+test('mentions: files over the size cap are still refused', () => {
+  const root = tmpRoot();
+  fs.writeFileSync(path.join(root, 'huge.rt'), `#[total]\n${'x'.repeat(200_001)}`);
+  const r = expandMentions('@huge.rt', { root });
+  assert.match(r.block, /not attached: file too large/);
+  assert.equal(r.attached[0].ok, false);
+});

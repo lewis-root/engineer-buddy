@@ -196,3 +196,18 @@ test('repomap: def→reference counts rank symbols by use', () => {
   const m = buildRepoMap(root, { churn: null });
   assert.match(m.text, /src\/alpha\.js: helper\(\)×4, alpha\(\)/, m.text);
 });
+
+test('repo map: non-Rattle .rt files cannot inflate another symbol\'s usage count', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'real.rt'), '#[total]\npub fn build() {}\n');
+  fs.writeFileSync(path.join(root, 'src', 'view.rt'), `${'build '.repeat(20)}\n`);
+
+  const withNoise = buildRepoMap(root, { churn: null }).text;
+  assert.match(withNoise, /src\/real\.rt: build\(\)(?!×)/);
+  assert.doesNotMatch(withNoise, /build\(\)×/);
+
+  // A real Rust user still counts, so the exclusion is language-specific.
+  fs.writeFileSync(path.join(root, 'src', 'main.rs'), 'pub fn build() {}\nbuild();\nbuild();\n');
+  assert.match(buildRepoMap(root, { churn: null }).text, /src\/main\.rs: build\(\)×2/);
+});

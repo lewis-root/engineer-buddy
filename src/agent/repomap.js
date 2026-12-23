@@ -183,6 +183,10 @@ export function buildRepoMap(root, { files = null, churn = undefined, maxChars =
       const details = extractSymbolDetails(rel, content);
       detailsByFile.set(rel, details);
       for (const d of details) defCounts.set(d.name, (defCounts.get(d.name) || 0) + 1);
+      // A `.rt` file that is not Rattle (React Templates, raytracer scene,
+      // renamed Rust) has no symbols and must not lend its words to another
+      // language's usage counts.
+      if (langOf(rel, content) === null) continue;
       for (const m of content.matchAll(/[A-Za-z_$][\w$]*/g)) tokenCounts.set(m[0], (tokenCounts.get(m[0]) || 0) + 1);
     }
   }

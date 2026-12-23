@@ -38,6 +38,63 @@ jobs:
           node-version: 22
       - name: Unit tests
         run: npm run test:ci
+  # The `.rt` rules are copied from the Rattle-enabled Linguist fork. This job
+  # re-reads that fork at the pinned commit and fails if the checked-in table
+  # would change: drift is caught without making Ruby a Buddy dependency.
+  linguist-table:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch the pinned Linguist fork
+        run: |
+          set -euo pipefail
+          REF=$(node -p "require('./src/agent/linguist-rt.json').commit")
+          git clone -q --filter=blob:none --no-checkout https://github.com/lewis-root/linguist.git .linguist
+          git -C .linguist checkout -q "$REF"
+      - name: Regenerate and compare
+        run: |
+          set -euo pipefail
+          node scripts/sync-linguist-rt.mjs .linguist /tmp/linguist-rt.json
+          diff -u src/agent/linguist-rt.json /tmp/linguist-rt.json
+
+  # Full parity with the Ruby gem needs the fork's native extensions; that
+  # requirement lives here alone. Informational while the fork's gem build is
+  # validated on hosted runners - the drift gate above is the blocking check.
+  linguist-gem-parity:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Fetch the pinned Linguist fork
+        run: |
+          set -euo pipefail
+          REF=$(node -p "require('./src/agent/linguist-rt.json').commit")
+          git clone -q --filter=blob:none --no-checkout https://github.com/lewis-root/linguist.git .linguist
+          git -C .linguist checkout -q "$REF"
+      - name: Build the gem's native extensions
+        working-directory: .linguist
+        run: |
+          set -euo pipefail
+          bundle install --jobs 4
+          bundle exec rake compile
+      - name: Compare Buddy's answers with the gem
+        env:
+          LINGUIST_PATH: ${{ github.workspace }}/.linguist
+        run: node --import ./test/setup.mjs --test test/language.test.js
+
   # The test job executes PR code with read-only credentials. Publishing the
   # CI beacon happens in a separate job only for trusted main-branch pushes.
   ci-beacon:

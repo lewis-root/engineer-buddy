@@ -11,7 +11,10 @@
 // test/language.test.js compares this module's answers with the real gem when
 // LINGUIST_PATH points at a checkout. Rules run in order and the first match
 // wins, exactly as Linguist::Heuristics does; only the first 50 KB are read,
-// as in Linguist::Heuristics::HEURISTICS_CONSIDER_BYTES.
+// as in Linguist::Heuristics::HEURISTICS_CONSIDER_BYTES. That window is taken
+// in bytes; the gem slices a UTF-8 string by character, so the two can differ
+// only for a multibyte file whose marker straddles the limit (tested and
+// documented rather than silently papered over).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,12 +31,106 @@ export const RT_TABLE = Object.freeze({
   rules: Object.freeze([...TABLE.rules]),
 });
 
+const WORD = /[A-Za-z0-9_]/;
+const SPACE = /\s/;
+const isWord = (ch) => ch !== undefined && WORD.test(ch);
+const isSpace = (ch) => ch !== undefined && SPACE.test(ch);
+
+// A NUL byte near the top is Linguist's binary signal; detect() refuses binary
+// blobs before any strategy runs, so a stray marker in a binary must not name
+// the language. 8 KB matches the gem's likely_binary? window.
+const BINARY_WINDOW = 8000;
+function isBinary(data) {
+  return data.slice(0, BINARY_WINDOW).includes('\u0000');
+}
+
+const SHELLS = new Set(['sh', 'bash', 'dash', 'ksh', 'zsh', 'ash', 'mksh', 'pdksh']);
+
+/**
+ * Interpreter named by a `#!` line, or null when the data does not start with
+ * one. `#![dialect]` is a Rattle attribute, not a shebang, so it never matches.
+ * `/usr/bin/env` is unwrapped, including `env -S` and VAR=value assignments.
+ */
+function shebangInterpreter(data) {
+  if (data[0] !== '#' || data[1] !== '!' || data[2] === '[') return null;
+  const nl = data.indexOf('\n');
+  const line = (nl === -1 ? data : data.slice(0, nl)).trim();
+  const parts = line.slice(2).trim().split(/[ \t]+/).filter(Boolean);
+  let cmd = parts[0] || '';
+  if (/(^|\/)env$/.test(cmd)) {
+    let i = 1;
+    if (parts[i] === '-S') i++;
+    while (parts[i] && /^[A-Za-z_][A-Za-z0-9_]*=/.test(parts[i])) i++;
+    cmd = parts[i] || '';
+  }
+  return cmd.split('/').pop();
+}
+
+// Rule 8 of the fork asks: is there a `fn` signature whose clause follows?
+//   \bfn\b[^\n]*\)\s*(?:->[^\n{]*)?\b(?:requires|ensures)\b
+// As a regex it backtracks quadratically on long single-line input (measured at
+// ~660 ms for 50 KB of "fn "). The scanner below answers the same question in
+// one left-to-right pass: it remembers the last non-space character, whether a
+// `)` on this line came after an `fn`, and whether an `->` has a `)` directly
+// before it without a `{` since. test/language.test.js fuzzes it against the
+// regex so the two cannot drift apart.
+const SIGNATURE_RULE = '\\bfn\\b[^\\n]*\\)\\s*(?:->[^\\n{]*)?\\b(?:requires|ensures)\\b';
+
+/** Linear-time equivalent of the signature-clause rule, exported for its test. */
+export function signatureClauseMatches(data) {
+  let lineFn = -1;
+  let prev = '';
+  let prevIdx = -1;
+  let prevAfterFn = false;
+  let arrowParen = -1;
+  for (let i = 0; i < data.length; i++) {
+    const c = data[i];
+    if (c === '\n') {
+      lineFn = -1;
+      arrowParen = -1;
+    } else if (c === '{') {
+      arrowParen = -1;
+    }
+
+    if (c === 'r' || c === 'e') {
+      const kw = data.startsWith('requires', i) ? 'requires' : data.startsWith('ensures', i) ? 'ensures' : '';
+      if (kw && !isWord(data[i - 1]) && !isWord(data[i + kw.length]) && (arrowParen !== -1 || (prev === ')' && prevAfterFn))) {
+        return true;
+      }
+    }
+
+    if (c === 'f' && lineFn === -1 && data.startsWith('fn', i) && !isWord(data[i - 1]) && !isWord(data[i + 2])) {
+      lineFn = i;
+    }
+
+    if (c === '-' && data[i + 1] === '>' && prev === ')' && prevAfterFn) arrowParen = prevIdx;
+
+    if (!isSpace(c)) {
+      prev = c;
+      prevIdx = i;
+      prevAfterFn = c === ')' && lineFn !== -1 && lineFn < i;
+    }
+  }
+  return false;
+}
+
+const SCANNERS = new Map([[SIGNATURE_RULE, signatureClauseMatches]]);
+
 // Linguist compiles these without flags; Ruby anchors ^ at every line, so the
 // JS equivalent needs the m flag. Nothing else differs for this rule set.
-const RULES = RT_TABLE.rules.map((source) => new RegExp(source, 'm'));
+const RULES = RT_TABLE.rules.map((source) => ({
+  source,
+  re: new RegExp(source, 'm'),
+  fast: SCANNERS.get(source),
+}));
 
-// Shell shebangs, as Linguist's interpreter detection reads them.
-const SHELL_SHEBANG = /^#![ \t]*\/(?:usr\/)?bin\/(?:env[ \t]+)?(?:ba|da|k|z)?sh\b/;
+// If the fork rewrites the signature rule, stop loudly instead of quietly
+// falling back to the quadratic regex or dropping the rule.
+for (const pattern of SCANNERS.keys()) {
+  if (!RT_TABLE.rules.includes(pattern)) {
+    throw new Error(`language.js: scanned rule is no longer in linguist-rt.json: ${pattern}`);
+  }
+}
 
 /** Extension of a path, lower-cased, never throwing on hostile values. */
 export function extOf(rel) {
@@ -45,18 +142,24 @@ export function extOf(rel) {
 }
 
 /**
- * Language of a `.rt` file's content: "Rattle", "Shell" (shebang), or null when
- * the file belongs to another `.rt` format. Mirrors Linguist at RT_TABLE.commit.
+ * Language of a `.rt` file's content: "Rattle", "Shell" (shell shebang), or null
+ * when the file belongs to another `.rt` format. Mirrors Linguist at
+ * RT_TABLE.commit: a shebang strategy runs before heuristics, and a non-shell
+ * interpreter therefore keeps the file out of Rattle.
  */
 export function rattleLanguage(content) {
   const text = String(content ?? '');
-  // The window is 50 KB of bytes, as in Linguist. Slicing the JS string would
-  // count UTF-16 units and read past the limit on non-ASCII files.
+  // The window is 50 KB of bytes, as in the constant's name. Slicing the JS
+  // string would count UTF-16 units and read past the limit on non-ASCII files.
   const data = Buffer.byteLength(text, 'utf8') <= RT_TABLE.considerBytes
     ? text
     : Buffer.from(text, 'utf8').subarray(0, RT_TABLE.considerBytes).toString('utf8');
-  if (SHELL_SHEBANG.test(data)) return 'Shell';
-  for (const re of RULES) if (re.test(data)) return 'Rattle';
+  if (isBinary(data)) return null;
+  const interp = shebangInterpreter(data);
+  if (interp) return SHELLS.has(interp) ? 'Shell' : null;
+  for (const rule of RULES) {
+    if (rule.fast ? rule.fast(data) : rule.re.test(data)) return 'Rattle';
+  }
   return null;
 }
 
