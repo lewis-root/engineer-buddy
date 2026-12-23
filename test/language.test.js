@@ -198,9 +198,11 @@ test('rattle: a Rattle attribute at the top is not mistaken for a shebang', () =
 });
 
 test('rattle: the signature rule stays wired to the linear scanner', () => {
-  const signature = RULE_PLAN.find((rule) => rule.source === RT_TABLE.rules[8]);
-  assert.ok(signature, 'the signature rule must be in the generated table');
-  assert.equal(signature.scanner, true, 'rule 8 must not fall back to the backtracking regex');
+  const source = RT_TABLE.rules.find((rule) => rule.includes('requires|ensures') && rule.includes('fn'));
+  assert.ok(source, 'the signature rule must be in the generated table');
+  const signature = RULE_PLAN.find((rule) => rule.source === source);
+  assert.ok(signature, 'every generated rule must appear in the execution plan');
+  assert.equal(signature.scanner, true, 'the signature rule must not fall back to the backtracking regex');
 });
 
 test('rattle: the public detector stays fast on adversarial single-line input', () => {
