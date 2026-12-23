@@ -78,6 +78,8 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libicu-dev zlib1g-dev libzstd-dev libssl-dev
       - name: Fetch the pinned Linguist fork
         run: |
           set -euo pipefail
@@ -90,10 +92,22 @@ jobs:
           set -euo pipefail
           bundle install --jobs 4
           bundle exec rake compile
+      # `require "linguist"` loads lib/linguist/samples_data.rb, which only
+      # `rake samples` writes (`rake samples` itself depends on `compile`).
+      - name: Generate the sample table
+        working-directory: .linguist
+        run: |
+          set -euo pipefail
+          bundle exec rake samples
       - name: Compare Buddy's answers with the gem
         env:
           LINGUIST_PATH: ${{ github.workspace }}/.linguist
         run: node --import ./test/setup.mjs --test test/language.test.js
+      # continue-on-error keeps this job advisory; the annotation still makes a
+      # failure visible on the run page instead of a silent green check.
+      - name: Report advisory failure
+        if: failure()
+        run: echo "::warning::Linguist gem parity failed (advisory until it has run green on hosted runners)"
 
   # The test job executes PR code with read-only credentials. Publishing the
   # CI beacon happens in a separate job only for trusted main-branch pushes.
