@@ -23,7 +23,7 @@ What remains true and must not be blurred:
 - **No theorem has been checked by the Rattle prover.** The prover exists from
   stage 2 on, but this crate has no verdict: the compiler refuses a proved
   build of it, because `os.rt` is foreign.
-  The contracts in `rattle/src` are written and unchecked; `12-rattle-
+  The contracts in `core/src` are written and unchecked; `12-rattle-
   compatibility.md` lists them.
 - **The crate's own `#[test]` functions have not run under Rattle's harness.**
   The bootstrap compiler has no test runner (no `test-list` step, no `build`

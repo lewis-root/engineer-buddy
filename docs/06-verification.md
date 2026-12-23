@@ -302,18 +302,18 @@ than trusts:
 
 | claim | where | result |
 | --- | --- | --- |
-| `ascii_lower` never panics | `rattle/src/text.rt` | proved |
-| `ascii_upper` never panics | `rattle/src/text.rt` | proved |
-| `tool_key` never panics | `rattle/src/text.rt` | proved |
-| `lower_chars` never panics | `rattle/src/text.rt` | proved |
-| `is_ident` never panics | `rattle/src/policy.rt` | proved |
-| `estimate_tokens` never panics | `rattle/src/tokens.rt` | proved, after the prover rejected the first version |
-| `message` never panics | `rattle/src/paths.rt` | proved |
-| `is_parent` never panics | `rattle/src/paths.rt` | proved: a `match` on the segment |
-| `adds_nothing` never panics | `rattle/src/paths.rt` | proved: the same |
-| `fold_pieces` never panics | `rattle/src/paths.rt` | proved: `pop` and `push` on a `Vec` |
-| `resolve_in_root` never panics | `rattle/src/paths.rt` | proved: no hostile path reaches an unwrap or a slice bound |
-| `fold_pieces` keeps only names | `rattle/src/paths.rt` | proved: every piece of the joined path satisfies `specs.IsName`, so a resolved path cannot leave its root |
+| `ascii_lower` never panics | `core/src/text.rt` | proved |
+| `ascii_upper` never panics | `core/src/text.rt` | proved |
+| `tool_key` never panics | `core/src/text.rt` | proved |
+| `lower_chars` never panics | `core/src/text.rt` | proved |
+| `is_ident` never panics | `core/src/policy.rt` | proved |
+| `estimate_tokens` never panics | `core/src/tokens.rt` | proved, after the prover rejected the first version |
+| `message` never panics | `core/src/paths.rt` | proved |
+| `is_parent` never panics | `core/src/paths.rt` | proved: a `match` on the segment |
+| `adds_nothing` never panics | `core/src/paths.rt` | proved: the same |
+| `fold_pieces` never panics | `core/src/paths.rt` | proved: `pop` and `push` on a `Vec` |
+| `resolve_in_root` never panics | `core/src/paths.rt` | proved: no hostile path reaches an unwrap or a slice bound |
+| `fold_pieces` keeps only names | `core/src/paths.rt` | proved: every piece of the joined path satisfies `specs.IsName`, so a resolved path cannot leave its root |
 
 The last one is a property of the *result*, not just of not-panicking, and it is
 the one that carries a security claim: `paths::resolve_in_root` joins the pieces
@@ -385,11 +385,11 @@ rather than by a test.
 
 Two facts about the setup are worth recording, since both were needed:
 
-- `#![targets("x86_64-linux")]` had to be added to `rattle/src/main.rt`. Without
+- `#![targets("x86_64-linux")]` had to be added to `core/src/main.rt`. Without
   it a `usize` is 32 bits or 64 at the prover's discretion, and `add-allowed`
   goals cannot be discharged even when they are true.
 - the spec and the proofs are separate arguments to `theorem`: `--spec
-  Lib.antt=rattle/specs/Lib.antt --antt Lib.antt=rattle/proofs/Lib.antt`. Passing
+  Lib.antt=core/specs/Lib.antt --antt Lib.antt=core/proofs/Lib.antt`. Passing
   the spec as `--antt` silently gives the prover an empty proof file, so the
   default tactic in `proofs/Lib.antt` never runs.
 - `proofs/Invariants.antt` is a third argument, and `scripts/rattle-prove.sh`
@@ -417,7 +417,7 @@ in place.
 #### What a verdict would still need
 
 `theorem` over the whole crate stops at six functions, all of them declared in
-one file, `rattle/src/os.rt`:
+one file, `core/src/os.rt`:
 
 ```
 error: a proved function uses `buddy::os::fork`, which is foreign and unsafe

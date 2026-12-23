@@ -1,7 +1,0 @@
-{
-  "status": "unavailable",
-  "error": "all gateways failed after 1 round-trips — kilo: HTTP 404 {\"error\":{\"message\":\"No endpoints found that support image input\",\"code\":404,\"metadata\":{\"routing_funnel\":[{\"step\":\"Initial Endpoints\",\"endpoint_count\":1}],\"failed_routing_step\":\"Filter by Image Suppo | pollinations: HTTP 400 {\"success\":false,\"error\":{\"message\":\"This model does not support image input\",\"code\":\"BAD_REQUEST\",\"timestamp\":\"2026-11-27T18:04:22.362Z\",\"details\":{\"name\":\"UpstreamError\"}},\"status\":400}",
-  "durationMs": 3795,
-  "at": "2026-11-27T18:04:23.112Z",
-  "note": "One generated solid-red image; one live sample; gateway vision declaration is not a proof of every model capability."
-}

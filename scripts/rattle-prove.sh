@@ -87,7 +87,7 @@ tree="$OUT/tree"
 for c in "${order[@]}"; do
   ln -sfn "$RATTLE_SRC/rattle/library/$c" "$tree/$c"
 done
-ln -sfn "$HERE/rattle" "$tree/buddy"
+ln -sfn "$HERE/core" "$tree/buddy"
 
 # The kernel, then the `--logic` words that name it.
 "$HERE/scripts/rattle-logic.sh" --compiler "$R" --out "$LOGIC" >"$OUT/logs/logic.log" 2>&1 ||

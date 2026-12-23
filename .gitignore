@@ -11,3 +11,6 @@ scripts/*-frames/
 # Rattle port
 build/
 target/
+reference/node_modules/
+core/bazel-*
+net/target/

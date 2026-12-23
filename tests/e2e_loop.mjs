@@ -20,7 +20,7 @@ import { startFakeModel } from './fake_model.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RATTLE = process.argv[2] || path.join(root, 'build', 'buddy-rustc');
-const ORIGINAL = path.join(root, 'original', 'src', 'index.js');
+const ORIGINAL = path.join(root, 'reference', 'src', 'index.js');
 const BUGGY = 'export function add(a, b) {\n  return a - b;\n}\n';
 const FIXED = /return\s+a\s*\+\s*b\s*;/;
 

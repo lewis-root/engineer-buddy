@@ -50,7 +50,7 @@ EOF
 python3 - "$HERE" "$MIRROR" <<'PY'
 import os, sys
 here, mirror = sys.argv[1], sys.argv[2]
-src = os.path.join(here, 'rattle', 'src')
+src = os.path.join(here, 'core', 'src')
 for name in sorted(os.listdir(src)):
     if not name.endswith('.rt'):
         continue

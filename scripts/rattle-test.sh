@@ -27,8 +27,8 @@ R="${RATTLE_BIN:-}"
 LIB="$RATTLE_SRC/rattle/library"
 NATIVE="$HERE/build/native"
 OUT="$HERE/build/tests"
-SRC="$HERE/rattle/src"
-HARNESS="$HERE/rattle/harness"
+SRC="$HERE/core/src"
+HARNESS="$HERE/tests/rattle-harness"
 NAME=buddy
 IMAGE="$RATTLE_SRC/rattle/build/cargo/x86_64-unknown-linux-musl/release/image"
 

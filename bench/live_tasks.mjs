@@ -9,7 +9,7 @@
 //
 //   node bench/live_tasks.mjs [--tasks fix-bug,add-function] [--repeat 1]
 //
-// Requirements: `rattle/build/buddy` (or BUDDY_RATTLE_BIN), `original/src`, and
+// Requirements: `build/native/buddy` (or BUDDY_RATTLE_BIN), `reference/src`, and
 // outbound HTTPS to the relay named in tests/model_proxy.mjs.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,8 +21,8 @@ import { startModelProxy } from '../tests/model_proxy.mjs';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const MODEL = process.env.BUDDY_LIVE_MODEL || 'nvidia/nemotron-3-ultra-550b';
 const TIMEOUT_MS = Number(process.env.BUDDY_LIVE_TIMEOUT_MS || 420000);
-const RATTLE_BIN = process.env.BUDDY_RATTLE_BIN || path.join(root, 'rattle', 'build', 'buddy');
-const ORIGINAL_ENTRY = path.join(root, 'original', 'src', 'index.js');
+const RATTLE_BIN = process.env.BUDDY_RATTLE_BIN || path.join(root, 'build', 'native', 'buddy');
+const ORIGINAL_ENTRY = path.join(root, 'reference', 'src', 'index.js');
 
 // ── the tasks ───────────────────────────────────────────────────────────────
 // Each task is a prompt, a seed workspace, and an objective check. The check is

@@ -33,7 +33,7 @@ if (process.env.BUDDY_RATTLE_BIN) {
 }
 const repo = [
   process.env.BUDDY_ORIG,
-  path.resolve(root, 'original'),
+  path.resolve(root, 'reference'),
   path.resolve(root, '..', 'buddy-original'),
 ].filter(Boolean).find((candidate) => fs.existsSync(path.join(candidate, 'src', 'index.js')));
 
@@ -193,7 +193,7 @@ markdown += '| diff parse+apply | `parseUnifiedDiff` + `renderDiffDigest` on a f
 markdown += '| edit tool | `LocalScope.replace` on an 80-line file, alternating find/replace | `fs_replace` through the dispatcher, same file and alternation |\n';
 markdown += '| file write+read | 300 files of 256 bytes | the same 300 files |\n';
 markdown += '| shell spawn | 3 x `git status` in a throwaway `git init` repo | the same |\n';
-markdown += '| startup | 7 x `node src/index.js --version`, median | 7 x `buddy --version`, median |\n';
+markdown += '| startup | 7 x `node reference/src/index.js --version`, median | 7 x `buddy --version`, median |\n';
 markdown += '| peak RSS | `VmHWM` of `bench_original.mjs 200` | `VmHWM` of `buddy bench 200` |\n\n';
 
 markdown += 'The protocol corpus ends with a prose reply that must fail cleanly; a\n';

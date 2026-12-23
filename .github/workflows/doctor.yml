@@ -14,4 +14,4 @@ jobs:
         with:
           node-version: 22
       - name: Probe gateways
-        run: node src/index.js doctor
+        run: node reference/src/index.js doctor
