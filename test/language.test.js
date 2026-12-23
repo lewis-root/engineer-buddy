@@ -180,7 +180,10 @@ test('rattle: ordinary text and genuine Rattle are unaffected by the binary guar
 });
 
 test('rattle: a non-shell interpreter shebang outranks the Rattle rules', () => {
-  for (const line of ['#!/usr/bin/env python', '#!/usr/bin/perl', '#!/bin/fish', '#!/usr/bin/env node']) {
+  // Known interpreters are non-Rattle for both implementations. An unknown one
+  // is the documented L1 divergence: Linguist falls back to heuristics (and
+  // would say Rattle here), Buddy keeps the file out of Rattle.
+  for (const line of ['#!/usr/bin/env python', '#!/usr/bin/perl', '#!/bin/fish', '#!/usr/bin/env node', '#!/usr/bin/env frobnicate']) {
     assert.equal(rattleLanguage(`${line}\n#[total]\n`), null, line);
   }
 });
@@ -210,16 +213,23 @@ test('rattle: the public detector stays fast on adversarial single-line input', 
   const small = 'fn '.repeat(4000).slice(0, 12 * 1024);
   assert.equal(rattleLanguage(sample), null);
   const timed = (input) => {
-    const start = process.hrtime.bigint();
-    rattleLanguage(input);
-    return Number(process.hrtime.bigint() - start) / 1e6;
+    // Best of three: a single GC pause on a CI runner must not look quadratic.
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const start = process.hrtime.bigint();
+      rattleLanguage(input);
+      best = Math.min(best, Number(process.hrtime.bigint() - start) / 1e6);
+    }
+    return best;
   };
   rattleLanguage(sample); // warm the JIT so the ratio is stable
   const tSmall = timed(small);
   const tLarge = timed(sample);
   assert.ok(tLarge < 250, `50 KB took ${tLarge}ms through rattleLanguage()`);
+  // The scanner is ~4x on these sizes; the regex was ~17x. 8x + 10 keeps the
+  // assertion meaningful even on a host much faster than the CI runner.
   assert.ok(
-    tLarge < tSmall * 10 + 25,
+    tLarge < tSmall * 8 + 10,
     `12 KB ${tSmall}ms -> 50 KB ${tLarge}ms looks super-linear through rattleLanguage()`,
   );
 });

@@ -143,10 +143,13 @@ export function extOf(rel) {
 /**
  * Language of a `.rt` file's content: "Rattle", "Shell" (shell shebang), or null
  * when the file belongs to another `.rt` format. Mirrors Linguist at
- * RT_TABLE.commit: binary blobs are refused, a shebang strategy runs before
- * heuristics, and a non-shell interpreter therefore keeps the file out of
- * Rattle. Linguist's Blob#binary? scans the whole blob, so this scans the whole
- * string it was handed rather than the first few KB; callers bound that input
+ * RT_TABLE.commit: binary blobs are refused, and a shebang strategy runs before
+ * heuristics. Every non-shell interpreter keeps the file out of Rattle here;
+ * Linguist only claims the file for interpreters it knows and otherwise falls
+ * back to heuristics, so an unknown interpreter (`#!/usr/bin/env frobnicate`)
+ * is a documented divergence (Linguist says Rattle, this returns null).
+ * Linguist's Blob#binary? scans the whole blob, so this scans the whole string
+ * it was handed rather than the first few KB; callers bound that input
  * (mentions 200 KB, repo map and symbols 400 KB) and String#includes is one
  * linear pass. The 50 KB rule window below is a separate limit.
  */
