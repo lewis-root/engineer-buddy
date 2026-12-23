@@ -134,7 +134,7 @@ test('Rattle sources: .rt defs are indexed and find_refs reaches them', async ()
   fs.mkdirSync(path.join(root, 'rattle', 'src'), { recursive: true });
   const map = '#![dialect(Rust)]\n\npub fn build(root: &str) -> String {\n    helper()\n}\npub struct Map {}\n';
   fs.writeFileSync(path.join(root, 'rattle', 'src', 'map.rt'), map);
-  fs.writeFileSync(path.join(root, 'rattle', 'src', 'main.rt'), 'pub fn main() {\n    build(".")\n}\n');
+  fs.writeFileSync(path.join(root, 'rattle', 'src', 'main.rt'), '#[total]\npub fn main() {\n    build(".")\n}\n');
 
   assert.deepEqual(extractDefs('rattle/src/map.rt', map).map((d) => `${d.name}:${d.kind}`), ['build:function', 'Map:type']);
   const idx = buildSymbolIndex(root);

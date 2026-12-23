@@ -44,7 +44,7 @@ test('mentions: expand — file content rides in a labeled fence', () => {
 test('mentions: a Rattle source attaches under its own language, not Rust', () => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'rattle'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'rattle', 'map.rt'), 'pub fn build() {}\n');
+  fs.writeFileSync(path.join(root, 'rattle', 'map.rt'), '#[total]\npub fn build() {}\n');
   fs.writeFileSync(path.join(root, 'rattle', 'map.rs'), 'pub fn build() {}\n');
   const rt = expandMentions('@rattle/map.rt', { root });
   assert.match(rt.block, /````rattle/);

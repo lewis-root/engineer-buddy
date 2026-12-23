@@ -1,0 +1,17 @@
+{
+  "source": "https://github.com/lewis-root/linguist",
+  "commit": "1da3eb1f513ca1584db238b3baa1f0601b872266",
+  "heuristics_file": "lib/linguist/heuristics.yml",
+  "consider_bytes": 51200,
+  "rules": [
+    "#!?\\[(?:dialect|targets|total|never_panics|unconfined|partial)\\b",
+    "^\\s*(?:requires|ensures|always|ghost|spec|elim|pin|total_if|panics_only_if)\\b[ \\t]+(?![=:,.;)(\\]])\\S",
+    "^\\s*(?:requires|ensures)\\b[ \\t]*[{(]",
+    "^\\s*(?:ghost|spec|elim|pin|always)\\s*\\{",
+    "\\b(?:total_if|panics_only_if)\\b",
+    "^\\s*(?:datatype|inductive|theorem|lemma|axiom)\\b",
+    "^\\s*from\\s+[\\w.]+\\s+use\\b",
+    "\\bprove!\\s*[{(]",
+    "\\bfn\\b[^\\n]*\\)\\s*(?:->[^\\n{]*)?\\b(?:requires|ensures)\\b"
+  ]
+}

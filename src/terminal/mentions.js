@@ -8,6 +8,7 @@
 // (per file and in total) so one @-mention of a minified bundle cannot eat
 // the context budget. Escaped `\@` stays literal.
 import fs from 'node:fs';
+import { rtFenceTag } from '../agent/language.js';
 import path from 'node:path';
 import { isSecretPath } from '../tools/local.js';
 import { LocalRepo } from '../tools/repo.js';
@@ -17,7 +18,7 @@ const ESC = '\x01';
 const MENTION_RE = /(?:^|[\s(])@([\w.][\w./-]*)/g;
 const FENCE_LANG = {
   js: 'js', mjs: 'js', cjs: 'js', jsx: 'jsx', ts: 'ts', tsx: 'tsx', py: 'python',
-  go: 'go', rs: 'rust', rt: 'rattle', rb: 'ruby', java: 'java', sh: 'bash', bash: 'bash',
+  go: 'go', rs: 'rust', rb: 'ruby', java: 'java', sh: 'bash', bash: 'bash',
   json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', toml: 'toml',
   html: 'html', css: 'css', sql: 'sql',
 };
@@ -188,7 +189,10 @@ export function expandMentions(input, opts = {}) {
       const size = a.width && a.height ? ` ${a.width}×${a.height}` : '';
       lines.push(`@${a.path}: [image attached — ${a.kb}KB ${a.mime.split('/')[1]}${size}, sent as a vision image]`);
     } else {
-      const lang = FENCE_LANG[path.extname(a.path).slice(1).toLowerCase()] || '';
+      const ext = path.extname(a.path).slice(1).toLowerCase();
+      // `.rt` is shared with React Templates and raytracer scenes, so the tag
+      // follows the content (rattle / bash for a shell shebang / none).
+      const lang = ext === 'rt' ? rtFenceTag(a.content) : (FENCE_LANG[ext] || '');
       lines.push(`@${a.path}:`, `\`\`\`\`${lang}`, a.content, '\`\`\`\`');
     }
   }
