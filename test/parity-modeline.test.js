@@ -40,6 +40,16 @@ test('modeline: a modeline-bearing file without a mismatch is not classified', (
   assert.equal(verdict.modeline, false);
 });
 
+test('modeline: a modeline naming Rattle does not excuse Buddy missing Rattle', () => {
+  // Linguist's modeline strategy would answer Rattle; Buddy has no modeline
+  // strategy, so this stays a real detection gap rather than an exemption.
+  assert.deepEqual(classifyMismatch({ actual: 'Rattle', mine: null, head: '// -*- Rattle -*-' }), {
+    mismatch: true,
+    modeline: false,
+    declared: 'Rattle',
+  });
+});
+
 test('modeline: malformed or absent modelines never explain anything', () => {
   for (const head of ['// -*- -*-', '// -*-   -*-', '// -*- mode: -*-', '// no modeline here', '']) {
     assert.equal(modelineLanguage(head), null, JSON.stringify(head));
