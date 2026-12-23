@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { LocalRepo } from '../tools/repo.js';
+import { extOf, rattleLanguage } from './language.js';
 
 const CODE_EXT = new Set([
   'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'go', 'rs', 'rt', 'java', 'rb', 'php',
@@ -39,8 +40,10 @@ const SYMBOL_PATTERNS = {
   rs: RUST_DIALECT,
   rt: RUST_DIALECT,
 };
-const langOf = (rel) => {
-  const ext = path.extname(rel).slice(1).toLowerCase();
+const langOf = (rel, content) => {
+  const ext = extOf(rel);
+  // `.rt` is also React Templates and raytracer scenes: only content decides.
+  if (ext === 'rt') return rattleLanguage(content) === 'Rattle' ? 'rt' : null;
   if (ext === 'ts' || ext === 'tsx' || ext === 'jsx' || ext === 'mjs' || ext === 'cjs') return 'js';
   return SYMBOL_PATTERNS[ext] ? ext : null;
 };
@@ -90,7 +93,7 @@ function signatureOf(line, name) {
 
 /** Top-level symbols with signatures (deduped by name, order preserved). */
 export function extractSymbolDetails(rel, content) {
-  const lang = langOf(rel);
+  const lang = langOf(rel, content);
   if (!lang) return [];
   const pats = SYMBOL_PATTERNS[lang];
   const out = [];
@@ -180,6 +183,10 @@ export function buildRepoMap(root, { files = null, churn = undefined, maxChars =
       const details = extractSymbolDetails(rel, content);
       detailsByFile.set(rel, details);
       for (const d of details) defCounts.set(d.name, (defCounts.get(d.name) || 0) + 1);
+      // A `.rt` file that is not Rattle (React Templates, raytracer scene,
+      // renamed Rust) has no symbols and must not lend its words to another
+      // language's usage counts.
+      if (langOf(rel, content) === null) continue;
       for (const m of content.matchAll(/[A-Za-z_$][\w$]*/g)) tokenCounts.set(m[0], (tokenCounts.get(m[0]) || 0) + 1);
     }
   }
