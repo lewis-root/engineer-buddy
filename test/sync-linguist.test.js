@@ -130,6 +130,26 @@ test('sync: the checked-in table comes from the fork checkout', { skip: process.
   assert.deepEqual(fresh.rules, committed.rules);
 });
 
+test('sync: ignored build artifacts do not count as uncommitted changes', () => {
+  const dir = makeCheckout(`${HEADER}  - language: Rattle
+    pattern: '^requires'
+${FOOTER}`);
+  const gitRun = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe', encoding: 'utf8' });
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'build/\n');
+  gitRun('add', '.gitignore');
+  gitRun('commit', '-qm', 'ignore the build directory');
+  fs.mkdirSync(path.join(dir, 'build'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'build', 'artifact.bin'), 'ignored\n');
+  const r = run(dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(r.out, 'utf8')).rules, ['^requires']);
+});
+
+test('sync: the shipped table is not marked dirty', () => {
+  const committed = JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
+  assert.ok(!('dirty' in committed), 'the committed table must come from a clean checkout');
+});
+
 const DIRTY_RULES = `disambiguations:
 - extensions: ['.rt']
   rules:
