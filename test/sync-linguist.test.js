@@ -61,6 +61,7 @@ ${FOOTER}`;
   assert.deepEqual(table.rules, ['^requires', '^\\s*ensures', '^wolf\nhowl']);
   assert.match(table.commit, /^[0-9a-f]{40}$/);
   assert.equal(table.source, 'https://github.com/lewis-root/linguist');
+  assert.ok(!('dirty' in table), 'a clean checkout must not mark the table dirty');
 });
 
 test('sync: a rule without a pattern fails instead of writing a partial table', () => {
@@ -127,4 +128,50 @@ test('sync: the checked-in table comes from the fork checkout', { skip: process.
   const fresh = JSON.parse(fs.readFileSync(r.out, 'utf8'));
   const committed = JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
   assert.deepEqual(fresh.rules, committed.rules);
+});
+
+const DIRTY_RULES = `disambiguations:
+- extensions: ['.rt']
+  rules:
+  - language: Rattle
+    pattern: '^from-dirty'
+- extensions: ['.s']
+  rules:
+  - language: ARM Assembly
+    pattern: '^\\.arm'
+`;
+
+test('sync: an uncommitted heuristic edit is refused', () => {
+  const dir = makeCheckout(`${HEADER}  - language: Rattle
+    pattern: '^requires'
+${FOOTER}`);
+  fs.writeFileSync(path.join(dir, 'lib', 'linguist', 'heuristics.yml'), DIRTY_RULES);
+  const r = run(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /uncommitted changes/);
+  assert.ok(!fs.existsSync(r.out), 'no table may be written from a dirty checkout');
+});
+
+test('sync: any uncommitted change in the checkout is refused', () => {
+  const dir = makeCheckout(`${HEADER}  - language: Rattle
+    pattern: '^requires'
+${FOOTER}`);
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'unrelated scratch file\n');
+  const r = run(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /uncommitted changes/);
+});
+
+test('sync: LINGUIST_ALLOW_DIRTY records a dirty table explicitly', () => {
+  const dir = makeCheckout(`${HEADER}  - language: Rattle
+    pattern: '^requires'
+${FOOTER}`);
+  fs.writeFileSync(path.join(dir, 'lib', 'linguist', 'heuristics.yml'), DIRTY_RULES);
+  const r = run(dir, { env: { LINGUIST_ALLOW_DIRTY: '1' } });
+  assert.equal(r.status, 0, r.stderr);
+  const table = JSON.parse(fs.readFileSync(r.out, 'utf8'));
+  assert.equal(table.dirty, true);
+  assert.deepEqual(table.rules, ['^from-dirty']);
+  assert.match(table.commit, /^[0-9a-f]{40}$/);
+  assert.match(r.stderr, /WARNING/);
 });

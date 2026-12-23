@@ -10,9 +10,12 @@
 // provenance and, when LINGUIST_PATH is set, against the fork itself.
 //
 // The parser is deliberately strict: a rule it cannot read, a rule count that
-// disagrees with the number of `language:` entries, a missing commit, or a
-// checkout that is not the fork all stop the run instead of writing a partial
-// table that would silently drop Rattle syntax.
+// disagrees with the number of `language:` entries, a missing commit, a dirty
+// checkout (uncommitted rules would be labelled with the last clean commit), or
+// a checkout that is not the fork all stop the run instead of writing a partial
+// or mislabelled table that would silently drop Rattle syntax. A caller who
+// really needs a dirty table can set LINGUIST_ALLOW_DIRTY=1, which records
+// `"dirty": true` in the output.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -174,12 +177,22 @@ if (rules.length !== languageCount) {
 }
 
 let commit;
+let dirty = false;
 try {
   commit = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  dirty = execFileSync('git', ['-C', checkout, 'status', '--porcelain'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== '';
 } catch {
   fail(`cannot determine the source commit: ${checkout} has no git metadata. Clone the fork instead of using a tarball.`);
 }
 if (!/^[0-9a-f]{40}$/.test(commit)) fail(`git returned an unusable commit for ${checkout}: ${commit}`);
+// A dirty checkout would label uncommitted rules with the last clean commit.
+// Refuse unless the caller explicitly accepts a marked-as-dirty table.
+if (dirty) {
+  if (!process.env.LINGUIST_ALLOW_DIRTY) {
+    fail(`the checkout has uncommitted changes (${checkout}); commit or stash them, or set LINGUIST_ALLOW_DIRTY=1 to record a table marked dirty`);
+  }
+  console.error('sync-linguist-rt: WARNING: recording rules from a dirty checkout (LINGUIST_ALLOW_DIRTY=1)');
+}
 
 const normalize = (url) => url.trim()
   .replace(/^git@github\.com:/, 'https://github.com/')
@@ -210,6 +223,7 @@ const table = {
   consider_bytes: 50 * 1024,
   rules: rules.map((rule) => rule.pattern),
 };
+if (dirty) table.dirty = true;
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, `${JSON.stringify(table, null, 2)}\n`);
 console.log(`wrote ${outFile}: ${rules.length} rules from ${source}@${commit.slice(0, 8)}`);

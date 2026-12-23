@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { rattleLanguage, extOf, RT_TABLE } from '../src/agent/language.js';
+import { classifyMismatch } from './linguist-parity-lib.mjs';
 
 const manifest = process.argv[2];
 const checkout = path.resolve(process.argv[3] || process.env.LINGUIST_PATH || '');
@@ -51,10 +52,13 @@ for (const row of rows) {
   const linguistIsRattle = actual === 'Rattle';
   if (linguistIsRattle !== (mine === 'Rattle')) {
     // Linguist's modeline strategy outranks heuristics. Rattle's std library
-    // carries LLVM headers with `-*- C++ -*-`, which Linguist obeys; Buddy reads
-    // the Rattle clauses instead. Count these separately rather than hiding them.
+    // carries LLVM headers with `-*- C++ -*-`, which Linguist obeys; Buddy
+    // reads the Rattle clauses instead. Only excuse the difference when the
+    // modeline names the language Linguist reported — an unrelated mismatch
+    // on a modeline-bearing file must stay unexplained.
     const head = content.split('\n', 5).join('\n');
-    mismatches.push({ corpus, actual, mine, modeline: /-\*-\s*[^*\n]+\s*-\*-/.test(head) });
+    const { modeline, declared } = classifyMismatch({ actual, mine, head });
+    mismatches.push({ corpus, actual, mine, modeline, declared });
   }
 }
 
@@ -62,9 +66,9 @@ for (const [key, n] of [...byClass].sort()) console.log(`  ${key.padEnd(16)} ${n
 const modeline = mismatches.filter((m) => m.modeline);
 const real = mismatches.filter((m) => !m.modeline);
 console.log(`${checked} .rt files checked against ${RT_TABLE.source}@${RT_TABLE.commit.slice(0, 8)}: ${mismatches.length} differences`);
-console.log(`  ${modeline.length} explained by an editor modeline (Linguist obeys it, Buddy does not)`);
+console.log(`  ${modeline.length} explained by an editor modeline naming the language Linguist reported (Buddy reads the Rattle clauses instead)`);
 console.log(`  ${real.length} unexplained`);
 for (const m of real.slice(0, 10)) console.log(`  MISMATCH ${m.corpus}: linguist=${m.actual} buddy=${m.mine}`);
-if (process.argv.includes('--list-modeline')) for (const m of modeline) console.log(`  MODELINE ${m.corpus}: linguist=${m.actual}`);
+if (process.argv.includes('--list-modeline')) for (const m of modeline) console.log(`  MODELINE ${m.corpus}: linguist=${m.actual} modeline=${m.declared}`);
 fs.rmSync(tsv, { force: true });
 process.exit(real.length ? 1 : 0);

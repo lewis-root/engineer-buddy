@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { rattleLanguage, isRattle, rtFenceTag, extOf, RT_TABLE, signatureClauseMatches } from '../src/agent/language.js';
+import { rattleLanguage, isRattle, rtFenceTag, extOf, RT_TABLE, signatureClauseMatches, RULE_PLAN } from '../src/agent/language.js';
 import { expandMentions } from '../src/terminal/mentions.js';
 import { extractDefs, findRefsIn } from '../src/agent/symbols.js';
 import { extractSymbols } from '../src/agent/repomap.js';
@@ -166,9 +166,17 @@ test('rattle: multibyte content is measured in bytes at the 50 KB boundary', () 
   assert.equal(rattleLanguage(`${'é'.repeat(10000)}\n#[total]\n`), 'Rattle');
 });
 
-test('rattle: binary content is never Rattle', () => {
-  assert.equal(rattleLanguage('\u0000\u0001#[total]\n'), null);
-  assert.equal(rattleLanguage('\u0000'.repeat(9000) + '#[total]'), null);
+test('rattle: a NUL anywhere in the received text means binary, not Rattle', () => {
+  for (const at of [0, 7999, 8000, 60000]) {
+    assert.equal(rattleLanguage(`${'a'.repeat(at)}\u0000#[total]\n`), null, `NUL at ${at}`);
+  }
+  assert.equal(rattleLanguage(`${'\u0000'.repeat(9000)}#[total]`), null);
+});
+
+test('rattle: ordinary text and genuine Rattle are unaffected by the binary guard', () => {
+  assert.equal(rattleLanguage('#[total]\npub fn f() {}\n'), 'Rattle');
+  assert.equal(rattleLanguage('// comment\nfn f(x: i32) -> i32\n    requires x > 0\n{ x }\n'), 'Rattle');
+  assert.equal(rattleLanguage('pub fn main() {}\n'), null);
 });
 
 test('rattle: a non-shell interpreter shebang outranks the Rattle rules', () => {
@@ -187,4 +195,29 @@ test('rattle: shell shebang variants, including ash and env -S, are Shell', () =
 test('rattle: a Rattle attribute at the top is not mistaken for a shebang', () => {
   assert.equal(rattleLanguage('#![dialect(Rust)]\n'), 'Rattle');
   assert.equal(rattleLanguage('#[total]\n'), 'Rattle');
+});
+
+test('rattle: the signature rule stays wired to the linear scanner', () => {
+  const signature = RULE_PLAN.find((rule) => rule.source === RT_TABLE.rules[8]);
+  assert.ok(signature, 'the signature rule must be in the generated table');
+  assert.equal(signature.scanner, true, 'rule 8 must not fall back to the backtracking regex');
+});
+
+test('rattle: the public detector stays fast on adversarial single-line input', () => {
+  const sample = 'fn '.repeat(17000).slice(0, RT_TABLE.considerBytes);
+  const small = 'fn '.repeat(4000).slice(0, 12 * 1024);
+  assert.equal(rattleLanguage(sample), null);
+  const timed = (input) => {
+    const start = process.hrtime.bigint();
+    rattleLanguage(input);
+    return Number(process.hrtime.bigint() - start) / 1e6;
+  };
+  rattleLanguage(sample); // warm the JIT so the ratio is stable
+  const tSmall = timed(small);
+  const tLarge = timed(sample);
+  assert.ok(tLarge < 250, `50 KB took ${tLarge}ms through rattleLanguage()`);
+  assert.ok(
+    tLarge < tSmall * 10 + 25,
+    `12 KB ${tSmall}ms -> 50 KB ${tLarge}ms looks super-linear through rattleLanguage()`,
+  );
 });

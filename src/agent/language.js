@@ -36,14 +36,6 @@ const SPACE = /\s/;
 const isWord = (ch) => ch !== undefined && WORD.test(ch);
 const isSpace = (ch) => ch !== undefined && SPACE.test(ch);
 
-// A NUL byte near the top is Linguist's binary signal; detect() refuses binary
-// blobs before any strategy runs, so a stray marker in a binary must not name
-// the language. 8 KB matches the gem's likely_binary? window.
-const BINARY_WINDOW = 8000;
-function isBinary(data) {
-  return data.slice(0, BINARY_WINDOW).includes('\u0000');
-}
-
 const SHELLS = new Set(['sh', 'bash', 'dash', 'ksh', 'zsh', 'ash', 'mksh', 'pdksh']);
 
 /**
@@ -132,6 +124,13 @@ for (const pattern of SCANNERS.keys()) {
   }
 }
 
+/**
+ * How each rule is executed. Exposed so the tests can assert that the
+ * signature rule stays on the linear scanner: dropping that mapping restores a
+ * ~600 ms backtracking path with no visible behaviour change.
+ */
+export const RULE_PLAN = Object.freeze(RULES.map(({ source, fast }) => Object.freeze({ source, scanner: Boolean(fast) })));
+
 /** Extension of a path, lower-cased, never throwing on hostile values. */
 export function extOf(rel) {
   try {
@@ -144,17 +143,21 @@ export function extOf(rel) {
 /**
  * Language of a `.rt` file's content: "Rattle", "Shell" (shell shebang), or null
  * when the file belongs to another `.rt` format. Mirrors Linguist at
- * RT_TABLE.commit: a shebang strategy runs before heuristics, and a non-shell
- * interpreter therefore keeps the file out of Rattle.
+ * RT_TABLE.commit: binary blobs are refused, a shebang strategy runs before
+ * heuristics, and a non-shell interpreter therefore keeps the file out of
+ * Rattle. Linguist's Blob#binary? scans the whole blob, so this scans the whole
+ * string it was handed rather than the first few KB; callers bound that input
+ * (mentions 200 KB, repo map and symbols 400 KB) and String#includes is one
+ * linear pass. The 50 KB rule window below is a separate limit.
  */
 export function rattleLanguage(content) {
   const text = String(content ?? '');
+  if (text.includes('\u0000')) return null;
   // The window is 50 KB of bytes, as in the constant's name. Slicing the JS
   // string would count UTF-16 units and read past the limit on non-ASCII files.
   const data = Buffer.byteLength(text, 'utf8') <= RT_TABLE.considerBytes
     ? text
     : Buffer.from(text, 'utf8').subarray(0, RT_TABLE.considerBytes).toString('utf8');
-  if (isBinary(data)) return null;
   const interp = shebangInterpreter(data);
   if (interp) return SHELLS.has(interp) ? 'Shell' : null;
   for (const rule of RULES) {
