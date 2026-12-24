@@ -20,31 +20,34 @@ back. No DuckAI adapter exists or is planned here.
 - Never logs headers, bodies, tokens or URLs with query strings. Errors are
   redacted.
 - Streams response bytes to the client as they arrive, so SSE works.
-- Timeouts: connect, read, write and a total deadline; size caps for request
-  and response bodies.
+- Timeouts: connect, read, write and an idle deadline that resets whenever
+  data arrives; size caps for request and response bodies. A long stream is
+  not cut off while it is still producing data.
 
 ## Build and test
 
 ```bash
 cd net
 cargo build --release --locked          # -> net/target/release/buddy-net
-../scripts/net-test.sh                  # builds, then 19 end-to-end checks
+../scripts/net-test.sh                  # builds, then 21 end-to-end checks
 ```
 
 `Cargo.lock` is committed. Dependencies: `ureq` 2.12 (rustls backend),
 `rustls` 0.23 with the `ring` provider, `rustls-native-certs`,
 `rustls-pemfile`, and `serde_json`.
 
-The tests use a generated test CA and a local Python HTTPS server. They cover a
+`scripts/core-net-test.sh` adds a full core -> buddy-net -> local TLS test
+when the Rattle binary has been built. The unit/e2e tests use a generated
+test CA and a local Python HTTPS server. They cover a
 valid certificate, an untrusted certificate, a wrong hostname, an expired
 certificate, a redirect (returned, not followed), a blocked host, proxy
 environment variables, streamed chunks arriving before the reply ends, request
 and response size limits, a timeout, an allowlist read from the config, and the
-default refusal of non-443 ports. They use no external network and no
-JavaScript.
+default refusal of non-443 ports, a long stream that keeps arriving, and a
+truncated upstream body. They use no external network and no JavaScript.
 
-Measured on this machine: idle RSS about **3.7 MiB**, peak RSS about
-**4.8 MiB**; release binary about **3.3 MB**.
+Measured on this machine: idle RSS about **3.5 MiB**, peak RSS about
+**4.7 MiB**; release binary about **3.3 MB**.
 
 ## Rattle side
 

@@ -48,6 +48,8 @@ pub struct Config {
     pub failure_threshold: usize,
     pub cooldown_ms: u64,
     pub model_override: Option<String>,
+    /// Local buddy-net address for HTTPS gateways; None means HTTPS is off.
+    pub net_proxy: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -109,6 +111,7 @@ impl Config {
             failure_threshold: 2,
             cooldown_ms: 120_000,
             model_override: None,
+            net_proxy: Some("http://127.0.0.1:8787".to_string()),
             warnings: Vec::new(),
         }
     }
@@ -178,6 +181,13 @@ impl Config {
                 gateway.models = models;
                 gateway.api_key = api_key;
                 gateway.ctx_limit = ctx_limit;
+            }
+        }
+
+        if let Some(net) = document.get("net") {
+            if let Some(proxy) = net.get("proxyUrl").and_then(|v| v.as_str()) {
+                let proxy = proxy.trim();
+                self.net_proxy = if proxy.is_empty() { None } else { Some(proxy.to_string()) };
             }
         }
 
@@ -307,6 +317,15 @@ mod tests {
         assert_eq!(config.active_order()[0], "ollama");
         assert_eq!(config.gateway("ollama").unwrap().first_model(), "qwen2.5-coder:7b");
         assert_eq!(config.policy.deny.len(), 1);
+    }
+
+    #[test]
+    fn net_proxy_is_read() {
+        let mut config = Config::defaults();
+        config.apply("{\"net\":{\"proxyUrl\":\"http://127.0.0.1:9999\"}}");
+        assert_eq!(config.net_proxy, Some("http://127.0.0.1:9999".to_string()));
+        config.apply("{\"net\":{\"proxyUrl\":\"\"}}");
+        assert_eq!(config.net_proxy, None);
     }
 
     #[test]

@@ -90,8 +90,12 @@ pub struct OpenAiGateway {
 }
 
 impl OpenAiGateway {
-    pub fn new(config: GatewayConfig, timeout_ms: u64) -> OpenAiGateway {
-        OpenAiGateway { config, client: Client::new(timeout_ms) }
+    pub fn new(config: GatewayConfig, timeout_ms: u64, proxy: Option<String>) -> OpenAiGateway {
+        let client = match proxy {
+            Some(address) => Client::with_proxy(timeout_ms, &address),
+            None => Client::new(timeout_ms),
+        };
+        OpenAiGateway { config, client }
     }
 
     fn endpoint(&self) -> String {
@@ -294,7 +298,7 @@ impl Router {
         let mut gateways: Vec<Box<dyn Gateway>> = Vec::new();
         for name in config.active_order() {
             if let Some(gateway_config) = config.gateway(&name) {
-                gateways.push(Box::new(OpenAiGateway::new(gateway_config.clone(), config.timeouts.chat_ms)));
+                gateways.push(Box::new(OpenAiGateway::new(gateway_config.clone(), config.timeouts.chat_ms, config.net_proxy.clone())));
             }
         }
         Router::new(

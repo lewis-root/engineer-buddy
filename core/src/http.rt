@@ -36,8 +36,8 @@ impl HttpError {
     }
 }
 
-/// Parse `scheme://host[:port]/path`. Only http is supported; https is
-/// rejected with a message that names the missing TLS layer.
+/// Parse `scheme://host[:port]/path`. HTTP connects directly; HTTPS is sent
+/// to buddy-net in absolute form, so this crate never owns TLS.
 pub fn parse_url(url: &str) -> Result<Url, HttpError> {
     let (scheme, rest) = match url.split_once("://") {
         Some(parts) => parts,
@@ -88,11 +88,17 @@ impl Response {
 
 pub struct Client {
     pub timeout_ms: u64,
+    pub proxy: Option<String>,
 }
 
 impl Client {
     pub fn new(timeout_ms: u64) -> Client {
-        Client { timeout_ms }
+        Client { timeout_ms, proxy: None }
+    }
+
+    /// An HTTPS client that sends absolute-form requests to buddy-net.
+    pub fn with_proxy(timeout_ms: u64, proxy: &str) -> Client {
+        Client { timeout_ms, proxy: Some(proxy.to_string()) }
     }
 
     /// POST a JSON body and return the parsed response.
@@ -112,14 +118,41 @@ impl Client {
         body: Option<&str>,
     ) -> Result<Response, HttpError> {
         let target = parse_url(url)?;
-        if target.scheme == "https" {
-            return Err(HttpError::Io(
-                "https needs TLS, which Rattle's library does not provide; use a plain-http endpoint (for example a local ollama) or the documented OpenSSL FFI build"
-                    .to_string(),
-            ));
-        }
-        let mut stream = TcpStream::connect((target.host.as_str(), target.port))
-            .map_err(|e| HttpError::Io(e.to_string()))?;
+        let proxy = if target.scheme == "https" {
+            match &self.proxy {
+                Some(text) => {
+                    let parsed = parse_url(text)?;
+                    if parsed.scheme != "http" {
+                        return Err(HttpError::BadUrl(format!(
+                            "net.proxyUrl must be http://127.0.0.1:PORT, not {}",
+                            text
+                        )));
+                    }
+                    Some(parsed)
+                }
+                None => {
+                    return Err(HttpError::Io(
+                        "https needs buddy-net; set net.proxyUrl to http://127.0.0.1:8787 and start buddy-net"
+                            .to_string(),
+                    ))
+                }
+            }
+        } else {
+            None
+        };
+        let (connect_host, connect_port) = match &proxy {
+            Some(local) => (local.host.clone(), local.port),
+            None => (target.host.clone(), target.port),
+        };
+        let mut stream = TcpStream::connect((connect_host.as_str(), connect_port)).map_err(|e| {
+            match &proxy {
+                Some(local) => HttpError::Io(format!(
+                    "buddy-net is not reachable at {}:{}: {}; start buddy-net or set net.proxyUrl",
+                    local.host, local.port, e
+                )),
+                None => HttpError::Io(e.to_string()),
+            }
+        })?;
         stream
             .set_read_timeout(Some(Duration::from_millis(self.timeout_ms)))
             .map_err(|e| HttpError::Io(e.to_string()))?;
@@ -127,8 +160,12 @@ impl Client {
             .set_write_timeout(Some(Duration::from_millis(self.timeout_ms)))
             .map_err(|e| HttpError::Io(e.to_string()))?;
 
+        let request_target = match &proxy {
+            Some(_) => format!("{}://{}:{}{}", target.scheme, target.host, target.port, target.path),
+            None => target.path.clone(),
+        };
         let mut request = String::new();
-        request.push_str(&format!("{} {} HTTP/1.1\r\n", method, target.path));
+        request.push_str(&format!("{} {} HTTP/1.1\r\n", method, request_target));
         request.push_str(&format!("Host: {}:{}\r\n", target.host, target.port));
         request.push_str("Connection: close\r\n");
         request.push_str("User-Agent: buddy-rattle/0.1\r\n");
@@ -157,10 +194,11 @@ impl Client {
                 Ok(0) => break,
                 Ok(count) => raw.extend_from_slice(&buffer[..count]),
                 Err(error) => {
-                    if raw.is_empty() {
-                        return Err(HttpError::Io(error.to_string()));
-                    }
-                    break; // a read timeout after a partial body: parse what arrived
+                    return Err(HttpError::Io(format!(
+                        "read failed after {} bytes: {}",
+                        raw.len(),
+                        error
+                    )))
                 }
             }
         }
@@ -206,23 +244,29 @@ pub fn parse_response(raw: &[u8]) -> Result<Response, HttpError> {
     if chunked {
         response.body = decode_chunked(body)?;
     } else if let Some(length) = response.header("content-length").and_then(|v| v.trim().parse::<usize>().ok()) {
-        let take = length.min(body.len());
-        response.body = body[..take].to_vec();
+        if body.len() < length {
+            return Err(HttpError::Malformed(format!(
+                "truncated body: expected {} bytes, got {}",
+                length,
+                body.len()
+            )));
+        }
+        response.body = body[..length].to_vec();
     } else {
         response.body = body.to_vec();
     }
     Ok(response)
 }
 
-/// Decode a chunked body. A truncated final chunk keeps what arrived.
+/// Decode a chunked body. Every chunk and the final zero chunk must be
+/// complete; a truncated stream is an error, never a short success.
 pub fn decode_chunked(input: &[u8]) -> Result<Vec<u8>, HttpError> {
     let mut out: Vec<u8> = Vec::new();
     let mut pos = 0;
     loop {
-        let line_end = match find_sequence(&input[pos..], b"\r\n") {
-            Some(offset) => pos + offset,
-            None => break,
-        };
+        let line_end = find_sequence(&input[pos..], b"\r\n")
+            .map(|offset| pos + offset)
+            .ok_or_else(|| HttpError::Malformed("truncated chunk header".to_string()))?;
         let size_text = crate::tools::bytes_to_text(&input[pos..line_end]);
         let size_text = size_text.split(';').next().unwrap_or("").trim().to_string();
         let size = match usize::from_str_radix(&size_text, 16) {
@@ -231,20 +275,27 @@ pub fn decode_chunked(input: &[u8]) -> Result<Vec<u8>, HttpError> {
         };
         pos = line_end + 2;
         if size == 0 {
-            break;
+            if input.get(pos) == Some(&b'\r') && input.get(pos + 1) == Some(&b'\n') {
+                return Ok(out);
+            }
+            if find_sequence(&input[pos..], b"\r\n\r\n").is_some() {
+                return Ok(out);
+            }
+            return Err(HttpError::Malformed("truncated chunk trailer".to_string()));
         }
-        let available = input.len().saturating_sub(pos);
-        let take = size.min(available);
-        out.extend_from_slice(&input[pos..pos + take]);
-        if take < size {
-            break;
+        if input.len() < pos + size + 2 {
+            return Err(HttpError::Malformed(format!(
+                "truncated chunk body: wanted {} bytes",
+                size
+            )));
         }
+        out.extend_from_slice(&input[pos..pos + size]);
         pos += size;
-        if input.get(pos) == Some(&b'\r') && input.get(pos + 1) == Some(&b'\n') {
-            pos += 2;
+        if input.get(pos) != Some(&b'\r') || input.get(pos + 1) != Some(&b'\n') {
+            return Err(HttpError::Malformed("chunk is missing its CRLF".to_string()));
         }
+        pos += 2;
     }
-    Ok(out)
 }
 
 fn find_sequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -315,9 +366,21 @@ mod tests {
     }
 
     #[test]
-    fn truncated_chunk_keeps_prefix() {
+    fn truncated_chunk_is_an_error() {
         let body = b"5\r\nhel";
-        assert_eq!(decode_chunked(body).unwrap(), b"hel".to_vec());
+        assert!(decode_chunked(body).is_err());
+    }
+
+    #[test]
+    fn truncated_content_length_is_an_error() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort";
+        assert!(parse_response(raw).is_err());
+    }
+
+    #[test]
+    fn truncated_chunked_is_an_error() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel";
+        assert!(parse_response(raw).is_err());
     }
 
     #[test]
@@ -336,9 +399,59 @@ mod tests {
     }
 
     #[test]
-    fn https_is_refused_with_a_named_reason() {
+    fn https_without_proxy_names_buddy_net() {
         let client = Client::new(1000);
         let error = client.get("https://example.com/", &[]).unwrap_err();
-        assert!(error.message().contains("TLS"));
+        assert!(error.message().contains("buddy-net"));
+    }
+
+    #[test]
+    fn the_proxy_gets_an_absolute_form_request() {
+        use std::net::TcpListener;
+        use std::thread;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let count = stream.read(&mut buffer).unwrap();
+            let request = String::from_utf8_lossy(&buffer[..count]).to_string();
+            assert!(request.starts_with("POST https://api.example.com:443/v1 HTTP/1.1"));
+            assert!(request.contains("Host: api.example.com:443"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .unwrap();
+        });
+        let client = Client::with_proxy(1000, &format!("http://127.0.0.1:{}", port));
+        let response = client.post_json("https://api.example.com/v1", &[], "{}").unwrap();
+        assert_eq!(response.body_text(), "ok");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_truncated_proxy_reply_is_an_error() {
+        use std::net::TcpListener;
+        use std::thread;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort")
+                .unwrap();
+        });
+        let client = Client::with_proxy(1000, &format!("http://127.0.0.1:{}", port));
+        let error = client.get("https://api.example.com/v1", &[]).unwrap_err();
+        assert!(error.message().contains("truncated"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_down_proxy_is_a_clear_error() {
+        let client = Client::with_proxy(300, "http://127.0.0.1:1");
+        let error = client.get("https://example.com/", &[]).unwrap_err();
+        assert!(error.message().contains("buddy-net is not reachable"));
     }
 }

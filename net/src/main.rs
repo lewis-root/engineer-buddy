@@ -150,7 +150,7 @@ const HELP: &str = "buddy-net — loopback TLS helper for Buddy Code
   --connect-timeout-ms N    default 10000
   --read-timeout-ms N       default 120000
   --write-timeout-ms N      default 30000
-  --timeout-ms N            total request deadline, default 120000
+  --timeout-ms N            idle deadline; resets whenever data arrives (default 120000)
   --max-request-bytes N     default 8388608
   --max-response-bytes N    default 16777216
   --once                    handle one connection and exit
@@ -366,14 +366,14 @@ fn build_agent(config: &Config) -> Result<ureq::Agent, String> {
     let tls = rustls::ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
+    let idle = config.read_timeout.min(config.total_timeout);
     Ok(ureq::AgentBuilder::new()
         .tls_config(Arc::new(tls))
         .redirects(0)
         .try_proxy_from_env(false)
         .timeout_connect(config.connect_timeout)
-        .timeout_read(config.read_timeout)
-        .timeout_write(config.write_timeout)
-        .timeout(config.total_timeout)
+        .timeout_read(idle)
+        .timeout_write(config.write_timeout.min(config.total_timeout))
         .build())
 }
 
@@ -681,7 +681,7 @@ fn forward(
         }
     };
 
-    let started = Instant::now();
+    let mut last_activity = Instant::now();
     let status = response.status();
     let mut head_text = format!("HTTP/1.1 {status} {}\r\n", response.status_text());
     for name in response.headers_names() {
@@ -705,32 +705,25 @@ fn forward(
     let mut buffer = [0u8; CHUNK];
     let mut total = 0usize;
     loop {
-        if started.elapsed() > config.total_timeout {
-            return Err(ProxyError::GatewayTimeout(
-                "upstream timed out while streaming".to_string(),
-            ));
+        if last_activity.elapsed() > config.total_timeout {
+            return Ok(());
         }
         let count = match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => count,
-            Err(error) => {
-                return Err(ProxyError::BadGateway(format!(
-                    "upstream read failed: {error}"
-                )))
-            }
+            Err(_) => return Ok(()),
         };
+        last_activity = Instant::now();
         total += count;
         if total > config.max_response_bytes {
-            return Err(ProxyError::BadGateway(
-                "response exceeded max-response-bytes".to_string(),
-            ));
+            return Ok(());
         }
-        client
-            .write_all(&buffer[..count])
-            .map_err(|error| ProxyError::BadGateway(format!("relay failed: {error}")))?;
-        client
-            .flush()
-            .map_err(|error| ProxyError::BadGateway(format!("relay failed: {error}")))?;
+        if client.write_all(&buffer[..count]).is_err() {
+            return Ok(());
+        }
+        if client.flush().is_err() {
+            return Ok(());
+        }
     }
     Ok(())
 }

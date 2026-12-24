@@ -118,6 +118,24 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/hang":
             time.sleep(3)
             self._body(200, b"late")
+        elif self.path == "/long-stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            for index in range(8):
+                self.wfile.write(f"data: {index}\n\n".encode())
+                self.wfile.flush()
+                time.sleep(0.15)
+            self.close_connection = True
+        elif self.path == "/truncated":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"short")
+            self.wfile.flush()
+            self.close_connection = True
         elif self.path == "/big":
             self._body(200, b"x" * 200_000)
         else:
@@ -405,6 +423,34 @@ with tempfile.TemporaryDirectory() as temporary:
         )
         status, _, body = http_request(proxy_port, f"https://localhost:{valid_port7}/ok")
         ok("allowed hosts come from the config", status == 200 and body == b"ok", f"{status}")
+        stop(proxy)
+    finally:
+        stop_server(valid_server)
+
+    # A long stream must keep going while chunks arrive, even when the idle
+    # deadline is shorter than the total duration.
+    valid_server, valid_port9 = start_server(server_crt, server_key)
+    try:
+        proxy, proxy_port = start_proxy(
+            ["--ca-file", str(ca_crt), "--allow", "localhost", "--timeout-ms", "500"],
+            ports=[valid_port9],
+        )
+        status, body, first, total = stream_request(proxy_port, f"https://localhost:{valid_port9}/long-stream")
+        ok("long stream continues while data arrives", status == 200 and body.count(b"data:") == 8 and total > 0.9, f"status={status} chunks={body.count(b'data:')} total={total:.2f}s")
+        stop(proxy)
+    finally:
+        stop_server(valid_server)
+
+    # A truncated upstream reply reaches the client short; the core parser is
+    # what turns that into an error (covered by the Rattle tests).
+    valid_server, valid_port10 = start_server(server_crt, server_key)
+    try:
+        proxy, proxy_port = start_proxy(
+            ["--ca-file", str(ca_crt), "--allow", "localhost"],
+            ports=[valid_port10],
+        )
+        status, _, body = http_request(proxy_port, f"https://localhost:{valid_port10}/truncated")
+        ok("truncated upstream is delivered short, not padded", status == 200 and len(body) < 100, f"status={status} bytes={len(body)}")
         stop(proxy)
     finally:
         stop_server(valid_server)

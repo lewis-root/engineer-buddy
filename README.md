@@ -21,7 +21,7 @@ implementations of it.
 | | Directory | Language | How it runs |
 |---|---|---|---|
 | **Buddy Code Original** | `reference/` | JavaScript, Node 20+, zero npm dependencies | `node reference/src/index.js` |
-| **Buddy Code Rattle** | `rattle/` | Rattle (Anthropic's Rust-like dependently-typed language) | `scripts/rattle-native.sh` → `build/native/buddy` |
+| **Buddy Code Rattle** | `core/` | Rattle (Anthropic's Rust-like dependently-typed language) | `scripts/rattle-native.sh` → `build/native/buddy` |
 
 The original is the reference: it is vendored here **unmodified**, at upstream
 commit `d69162f` (`lewiseinstein15-Tech/engineer-buddy` v0.78.0), with its own
@@ -32,9 +32,9 @@ The port is a separate program that shares no code with it.
 
 The port is complete for the deterministic core — protocol parsing, the agent
 loop, the gateway router, the permission engine, the shell policy, the tool
-layer, the diff engine, the plan model, the REPL and the CLI — and it is **not**
-complete for the integrations (TLS gateways, LSP, MCP, background shells,
-browser, containers, session store, subagents). It **compiles natively with the
+layer, the diff engine, the plan model, the REPL and the CLI — and HTTPS
+gateways work through the Rust `buddy-net` helper. It is **not** complete for
+LSP, MCP, background shells, browser, containers, session store and subagents. It **compiles natively with the
 Rattle compiler**: `build/native/buddy` is an 831 kB binary produced by
 `build/stage4/rattle` — the compiler's own O3 build, itself built by stage 3,
 by stage 2, by the stage-1 bootstrap — with no `rustc` in the loop. It passes
@@ -89,8 +89,10 @@ scripts/rattle-native.sh --compiler /workspace/rattle-src/rattle/build/stage4/ra
 # 3. Ask the prover (no Bazel; ~4 min cold, seconds warm).
 scripts/rattle-prove.sh      # contracts for the libraries, then the crate's theorems
 
-# 4. Talk to a plain-HTTP model.
-cp buddy.config.json .
+# 4. Talk to a model. Plain HTTP connects directly; HTTPS goes through
+#    buddy-net (net/target/release/buddy-net) at net.proxyUrl.
+cp core/buddy.config.json .
+scripts/net-test.sh
 build/native/buddy doctor
 build/native/buddy capabilities      # the tool, command and skill registry as JSON
 build/native/buddy -p "read core/src/json.rt and explain the parser"
@@ -102,7 +104,7 @@ sources also build and test under the host Rust compiler, which is what the
 mirror column of the benchmarks measures:
 
 ```bash
-scripts/rattle-test.sh                # 114 passed; 0 failed
+scripts/rattle-test.sh                # 121 passed; 0 failed
 scripts/rustc-check.sh --release     # -> build/buddy-rustc
 ```
 
@@ -151,12 +153,13 @@ do and do not say.
 ```
 .
 ├── reference/            the Node implementation, unmodified
-├── rattle/              the Rattle implementation
+├── core/                the Rattle implementation
 │   ├── src/             23 modules: the loop, the router, the tools, the policy
 │   ├── specs/Lib.antt   the contract vocabulary (empty: the claims need none yet)
 │   └── proofs/Lib.antt  the default tactic
+├── net/                 buddy-net: the Rust TLS helper
 ├── bench/               microbenchmarks for both, and the comparison report
-├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 114
+├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 121
 │                        tests), rattle-prove.sh (the prover), rustc-check.sh (the mirror)
 ├── build.sh             the stage-2 path: `rattle build`
 └── docs/                ten documents, including the two honest ones

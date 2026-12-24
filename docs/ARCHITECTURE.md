@@ -13,8 +13,9 @@ model gateway
 ```
 
 - `core/` is the agent: ReAct loop, protocol, tools, policy, diff, plan,
-  repo map, shell boundary, proofs and specs. It contains no TLS and adds no
-  foreign declarations beyond the six in `core/src/os.rt`.
+  repo map, shell boundary, proofs and specs. HTTPS gateways are sent to
+  buddy-net in absolute form; the core contains no TLS and adds no foreign
+  declarations beyond the six in `core/src/os.rt`.
 - `net/` is the Rust helper that owns TLS and streaming. It is implemented in
   `net/`; its contract and measurements are in `net/README.md`: loopback only,
   certificate verification, allowlist from the configuration, no redirects,

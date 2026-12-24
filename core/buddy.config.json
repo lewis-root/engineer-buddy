@@ -6,7 +6,30 @@
       "baseUrl": "http://127.0.0.1:11434/v1",
       "models": ["qwen2.5-coder:3b"],
       "ctxLimit": 32000
+    },
+    "llm7": {
+      "enabled": true,
+      "baseUrl": "https://api.llm7.io/v1",
+      "models": ["codestral-latest", "gpt-oss:20b"],
+      "apiKey": "unused",
+      "ctxLimit": 32000
+    },
+    "kilo": {
+      "enabled": true,
+      "baseUrl": "https://api.kilo.ai/api/openrouter",
+      "models": ["upstage/solar-mini-4-5-free", "kilo-auto/free"],
+      "ctxLimit": 32000
+    },
+    "pollinations": {
+      "enabled": true,
+      "baseUrl": "https://text.pollinations.ai",
+      "models": ["openai-fast"],
+      "ctxLimit": 16000
     }
+  },
+  "net": {
+    "proxyUrl": "http://127.0.0.1:8787",
+    "allowHosts": ["api.kilo.ai", "api.llm7.io", "text.pollinations.ai"]
   },
   "agent": { "maxSteps": 25, "maxTokens": 1200 },
   "timeouts": { "chatMs": 120000, "connectMs": 10000 },

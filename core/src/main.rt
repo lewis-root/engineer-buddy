@@ -274,15 +274,21 @@ fn doctor(config: &Config) {
     for warning in &config.warnings {
         println!("warning: {}", warning);
     }
+    match &config.net_proxy {
+        Some(proxy) => println!("https via buddy-net: {}", proxy),
+        None => println!("https via buddy-net: disabled (net.proxyUrl is empty)"),
+    }
 
-    // Probe the first plain-http gateway (ollama by default). HTTPS gateways
-    // need the TLS layer this build does not include, and doctor says so.
+    // Probe the first active gateway. HTTPS goes through buddy-net when a
+    // proxy is configured; a refused connection says so in the probe line.
     let mut probed = false;
     for name in config.active_order() {
         if let Some(gateway) = config.gateway(&name) {
-            if gateway.base_url.starts_with("http://") {
+            if gateway.base_url.starts_with("http://")
+                || (gateway.base_url.starts_with("https://") && config.net_proxy.is_some())
+            {
                 let mut router = Router::new(
-                    vec![Box::new(brain::OpenAiGateway::new(gateway.clone(), 5_000))],
+                    vec![Box::new(brain::OpenAiGateway::new(gateway.clone(), 5_000, config.net_proxy.clone()))],
                     vec![gateway.name.clone()],
                     1,
                     1_000,
@@ -298,6 +304,6 @@ fn doctor(config: &Config) {
         }
     }
     if !probed {
-        println!("probe: no plain-http gateway is enabled; https needs the documented TLS FFI build");
+        println!("probe: no reachable gateway is configured (https needs net.proxyUrl and buddy-net)");
     }
 }

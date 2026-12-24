@@ -38,6 +38,15 @@ jobs:
           node-version: 22
       - name: Unit tests
         run: npm --prefix reference run test:ci
+  net:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: buddy-net unit and TLS tests
+        run: scripts/net-test.sh
+
   # The `.rt` rules are copied from the Rattle-enabled Linguist fork. This job
   # re-reads that fork at the pinned commit and fails if the checked-in table
   # would change: drift is caught without making Ruby a Buddy dependency.
