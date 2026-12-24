@@ -35,6 +35,7 @@ BUDDY = ROOT / "build/native/buddy"
 BUDDY_NET = ROOT / "net/target/release/buddy-net"
 NODE = shutil.which("node") or "node"
 MODEL = os.environ.get("BUDDY_STEP5_MODEL", "upstage/solar-mini-4-5-free")
+COMMON_TOOLS = "fs_read,fs_write,fs_append,fs_replace,fs_edit,multi_edit,fs_list,fs_search,glob,bash,test,todo,skill"
 KILO = "https://api.kilo.ai/api/openrouter/v1/chat/completions"
 UPSTREAM = os.environ.get("BUDDY_STEP5_UPSTREAM", KILO)
 AUTH = os.environ.get("BUDDY_STEP5_AUTH", "Bearer anonymous")
@@ -433,6 +434,7 @@ def run_one(side, task, bridge, certs, model, repeats, log_dir, timeout):
         "BUDDY_DISABLE_PROVIDERS": "kilo,llm7,pollinations,duckai,ollama",
         "NODE_EXTRA_CA_CERTS": str(ca),
         "NODE_NO_WARNINGS": "1",
+        "BUDDY_TOOL_ALLOW": COMMON_TOOLS,
     }
     if side == "rattle":
         helper = start_buddy_net(ca, bridge.port, proxy_port, log_dir / f"buddy-net-{task['name']}-{repeats}.log")
@@ -665,7 +667,9 @@ def main():
     }
     (ROOT / "bench" / "step5-results.json").write_text(json.dumps(out, indent=2))
     report = markdown(real_records, fake_records, startup, real_summary, fake_summary)
-    (ROOT / "docs" / "13-step5-benchmark.md").write_text(report)
+    # Keep the hand-written analysis in docs/13; the generated tables go to
+    # build/ so a rerun cannot overwrite the protocol report.
+    (ROOT / "build" / "step5-report.md").write_text(report)
     print(report)
     shutil.rmtree(work, ignore_errors=True)
 

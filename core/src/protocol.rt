@@ -17,6 +17,8 @@ pub enum ProtocolError {
     NoValue,
     /// A balanced value was found but it does not carry a `tool` field.
     NoTool,
+    /// A balanced step was found but `args` is not an object or null.
+    InvalidArgs,
 }
 
 impl ProtocolError {
@@ -25,6 +27,7 @@ impl ProtocolError {
             ProtocolError::Empty => "empty input",
             ProtocolError::NoValue => "no JSON object found",
             ProtocolError::NoTool => "JSON object has no tool field",
+            ProtocolError::InvalidArgs => "tool arguments must be an object",
         }
     }
 }
@@ -49,7 +52,11 @@ pub fn parse_step(text: &str) -> Result<Step, ProtocolError> {
         Some(name) => name.to_string(),
         None => return Err(ProtocolError::NoTool),
     };
-    let mut args = value.get("args").cloned().unwrap_or(Json::Null);
+    let mut args = match value.get("args") {
+        None => Json::Null,
+        Some(found) if found.is_null() || found.as_object().is_some() => found.clone(),
+        Some(_) => return Err(ProtocolError::InvalidArgs),
+    };
     let result = value.get("result").cloned();
     // `say` and `finish` put their payload at the top level in the original's
     // protocol: {"tool":"say","message":"..."}. Fold it into `args` so one
@@ -275,6 +282,18 @@ mod tests {
     #[test]
     fn missing_tool_is_a_typed_error() {
         assert_eq!(parse_step("{\"args\":{}}").unwrap_err(), ProtocolError::NoTool);
+    }
+
+    #[test]
+    fn non_object_arguments_are_rejected() {
+        assert_eq!(
+            parse_step("{\"tool\":\"fs_read\",\"args\":[]}").unwrap_err(),
+            ProtocolError::InvalidArgs
+        );
+        assert_eq!(
+            parse_step("{\"tool\":\"fs_read\",\"args\":\"app.js\"}").unwrap_err(),
+            ProtocolError::InvalidArgs
+        );
     }
 
     #[test]

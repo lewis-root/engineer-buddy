@@ -441,7 +441,11 @@ export async function makeScopeAndTools({ root, router = null, onEvent = () => {
   });
   const tools = [...base, computerTool, ghTool, taskTool, skillTool, ...(exitPlanTool ? [exitPlanTool] : []), ...mcpTools, ...userTools];
   tools.push(buildHarnessInspectTool({ scope, tools, skills, sandbox, lsp: lspInfo }));
-  return { scope, tools, todoState, mcp, shells, skills, userToolWarnings, extraRoots, reporters, sandbox, plugins: installedPlugins, pluginWarnings, lsp: lspInfo };
+  // Benchmark-only surface: BUDDY_TOOL_ALLOW=fs_read,fs_write,... exposes the
+  // same menu to both implementations. Unset keeps the full catalog.
+  const allow = String(process.env.BUDDY_TOOL_ALLOW || '').split(',').map((name) => name.trim()).filter(Boolean);
+  const selected = allow.length ? tools.filter((tool) => allow.includes(tool.name)) : tools;
+  return { scope, tools: selected, todoState, mcp, shells, skills, userToolWarnings, extraRoots, reporters, sandbox, plugins: installedPlugins, pluginWarnings, lsp: lspInfo };
 }
 
 function makeHarness(root, recencyTexts = null) {

@@ -1,0 +1,4 @@
+panicked at /workspace/project/core/src/agent.rt:444:92:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED  buddy::agent::tests::invalid_tool_arguments_are_rejected_and_the_raw_reply_is_saved: panicked
+0 passed, 1 failed

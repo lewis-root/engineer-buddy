@@ -1,0 +1,1 @@
+The bug in app.js is fixed: add() now returns a + b. I verified the source.

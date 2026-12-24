@@ -99,12 +99,53 @@ fn chars_in(messages: &[Message]) -> usize {
     messages.iter().map(|m| m.content.chars().count()).sum()
 }
 
+/// A final answer may be prose, but an attempted tool call may not be prose.
+/// This deliberately rejects any text carrying JSON syntax, so a malformed
+/// tool call is never smuggled through as a final answer.
+fn is_plain_prose(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && !trimmed.contains('{')
+        && !trimmed.contains('[')
+        && !trimmed.contains('`')
+        && !protocol::looks_truncated(trimmed)
+}
+
+/// Preserve the completion that could not be parsed, without request headers,
+/// prompts or credentials. Diagnostic writes never fail the run.
+fn save_raw_reply(root: &str, text: &str) {
+    let directory = format!("{}/.buddy", root);
+    let _ = std::fs::create_dir_all(&directory);
+    let mut safe = String::with_capacity(text.len());
+    for segment in text.split_inclusive('\n') {
+        let line = segment.trim_end_matches('\n');
+        let lower = line.to_ascii_lowercase();
+        let secret = lower.contains("authorization:")
+            || lower.contains("api_key")
+            || lower.contains("bearer ")
+            || lower.contains("sk-")
+            || lower.contains("ghp_")
+            || lower.contains("xoxb-");
+        if secret {
+            safe.push_str("[redacted line]");
+        } else {
+            safe.push_str(line);
+        }
+        if segment.ends_with('\n') {
+            safe.push('\n');
+        }
+    }
+    let _ = std::fs::write(format!("{}/last-model-reply.txt", directory), safe);
+}
+
 /// Ask for one step, repairing a malformed reply at most twice.
 fn ask_step(
     router: &mut Router,
     history: &mut Vec<Message>,
     config: &AgentConfig,
     ledger: &mut Ledger,
+    root: &str,
+    allow_prose_final: bool,
 ) -> Result<(protocol::Step, String, String, u64, bool), GwError> {
     let before = chars_in(history);
     let reply = router.chat(history, config.max_tokens)?;
@@ -116,6 +157,25 @@ fn ask_step(
         Err(first_error) => {
             let truncated = reply.truncated || protocol::looks_truncated(&reply.text);
             let first_text = reply.text.clone();
+            save_raw_reply(root, &first_text);
+            if first_error == ProtocolError::NoValue
+                && !truncated
+                && allow_prose_final
+                && is_plain_prose(&first_text)
+            {
+                let step = protocol::Step {
+                    tool: "say".to_string(),
+                    args: json::object(vec![("message", Json::Str(first_text.trim().to_string()))]),
+                    result: None,
+                };
+                return Ok((step, reply.model, reply.gateway, reply.latency_ms, false));
+            }
+            if first_error == ProtocolError::InvalidArgs {
+                return Err(GwError::Network(format!(
+                    "protocol violation: {} (raw reply: .buddy/last-model-reply.txt)",
+                    first_error.reason()
+                )));
+            }
             history.push(Message::assistant(&clip(&first_text, 700)));
             history.push(Message::user(if truncated { TRUNCATION_MSG } else { GENERIC_MSG }));
 
@@ -128,6 +188,20 @@ fn ask_step(
             match protocol::parse_step(&retry.text) {
                 Ok(step) => Ok((step, retry.model, retry.gateway, retry.latency_ms, repaired)),
                 Err(second_error) => {
+                    save_raw_reply(root, &retry.text);
+                    if first_error == ProtocolError::NoValue
+                        && second_error == ProtocolError::NoValue
+                        && !truncated
+                        && allow_prose_final
+                        && is_plain_prose(&retry.text)
+                    {
+                        let step = protocol::Step {
+                            tool: "say".to_string(),
+                            args: json::object(vec![("message", Json::Str(retry.text.trim().to_string()))]),
+                            result: None,
+                        };
+                        return Ok((step, retry.model, retry.gateway, retry.latency_ms, repaired));
+                    }
                     if truncated && protocol::looks_truncated(&retry.text) {
                         history.push(Message::assistant(&clip(&retry.text, 700)));
                         history.push(Message::user(TRUNCATION_MSG));
@@ -137,19 +211,25 @@ fn ask_step(
                         match protocol::parse_step(&third.text) {
                             Ok(step) => Ok((step, third.model, third.gateway, third.latency_ms, true)),
                             Err(third_error) => {
+                                save_raw_reply(root, &third.text);
                                 history.truncate(history.len().saturating_sub(4));
                                 let reason = if third_error == ProtocolError::Empty {
                                     "empty reply"
                                 } else {
                                     third_error.reason()
                                 };
-                                Err(GwError::Network(format!("protocol violation after repair: {}", reason)))
+                                Err(GwError::Network(format!(
+                                    "protocol violation after repair: {} (raw reply: .buddy/last-model-reply.txt)",
+                                    reason
+                                )))
                             }
                         }
                     } else {
                         history.truncate(history.len().saturating_sub(2));
-                        let _ = first_error;
-                        Err(GwError::Network(format!("protocol violation after repair: {}", second_error.reason())))
+                        Err(GwError::Network(format!(
+                            "protocol violation after repair: {} (raw reply: .buddy/last-model-reply.txt)",
+                            second_error.reason()
+                        )))
                     }
                 }
             }
@@ -183,6 +263,7 @@ pub fn run(
     let mut steps: Vec<StepRecord> = Vec::new();
     let mut counts: Vec<(String, usize)> = Vec::new();
     let mut ledger = Ledger::new();
+    let mut did_work = false;
 
     for index in 1..=config.max_steps {
         // A stop is only safe at a step boundary: the previous step's writes
@@ -196,7 +277,14 @@ pub fn run(
                 failure: Some("cancelled: interrupted by SIGINT at a step boundary".to_string()),
             };
         }
-        let (step, model, gateway, latency_ms, repaired) = match ask_step(router, &mut history, config, &mut ledger) {
+        let (step, model, gateway, latency_ms, repaired) = match ask_step(
+            router,
+            &mut history,
+            config,
+            &mut ledger,
+            &dispatcher.root,
+            did_work,
+        ) {
             Ok(parts) => parts,
             Err(error) => {
                 steps.push(StepRecord {
@@ -262,6 +350,14 @@ pub fn run(
         };
 
         let observation_text = clip(&observation.text, config.max_observation_chars);
+        if observation.ok
+            && matches!(
+                step.tool.as_str(),
+                "fs_write" | "fs_append" | "fs_replace" | "fs_edit" | "multi_edit" | "bash" | "test"
+            )
+        {
+            did_work = true;
+        }
         steps.push(StepRecord {
             index,
             tool: step.tool.clone(),
@@ -428,6 +524,61 @@ mod tests {
         let payload = result.result.unwrap();
         assert_eq!(payload.as_str(), Some("done: 3 files"));
         assert_eq!(result.steps.len(), 1);
+    }
+
+    #[test]
+    fn invalid_tool_arguments_are_rejected_and_the_raw_reply_is_saved() {
+        let mut router = scripted(&[
+            "{\"tool\":\"fs_read\",\"args\":[]}",
+            "{\"tool\":\"fs_read\",\"args\":[]}",
+        ]);
+        let root = temp_root("raw-invalid");
+        let dispatcher = dispatcher(&root);
+        let result = run(&mut router, &dispatcher, "", "read a", &AgentConfig::default());
+        assert!(!result.finished);
+        assert!(result.failure.unwrap().contains("arguments must be an object"));
+        let raw = std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).unwrap();
+        assert_eq!(raw, "{\"tool\":\"fs_read\",\"args\":[]}");
+    }
+
+    #[test]
+    fn prose_after_a_successful_edit_is_a_final_answer_not_an_invalid_tool() {
+        let mut router = scripted(&[
+            "{\"tool\":\"fs_write\",\"args\":{\"path\":\"a.txt\",\"content\":\"hi\"}}",
+            "I wrote a.txt.",
+        ]);
+        let root = temp_root("prose-final");
+        let dispatcher = dispatcher(&root);
+        let result = run(&mut router, &dispatcher, "", "write a", &AgentConfig::default());
+        assert!(result.finished);
+        assert_eq!(result.result.unwrap().as_str(), Some("I wrote a.txt."));
+        let raw = std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).unwrap();
+        assert_eq!(raw, "I wrote a.txt.");
+    }
+
+    #[test]
+    fn invalid_tool_after_an_edit_is_not_salvaged_as_prose() {
+        let mut router = scripted(&[
+            "{\"tool\":\"fs_write\",\"args\":{\"path\":\"a.txt\",\"content\":\"hi\"}}",
+            "{\"tool\":\"fs_read\",\"args\":[]}",
+            "I wrote a.txt.",
+        ]);
+        let root = temp_root("invalid-not-prose");
+        let dispatcher = dispatcher(&root);
+        let result = run(&mut router, &dispatcher, "", "write a", &AgentConfig::default());
+        assert!(!result.finished);
+        assert!(result.failure.unwrap().contains("arguments must be an object"));
+    }
+
+    #[test]
+    fn raw_reply_redacts_credential_lines() {
+        let root = temp_root("raw-redact");
+        save_raw_reply(
+            &root,
+            "finished\nAuthorization: Bearer sk-secret\napi_key=ghp_secret\n",
+        );
+        let raw = std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).unwrap();
+        assert_eq!(raw, "finished\n[redacted line]\n[redacted line]\n");
     }
 
     #[test]
