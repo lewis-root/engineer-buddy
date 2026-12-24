@@ -16,7 +16,7 @@
     },
     "kilo": {
       "enabled": true,
-      "baseUrl": "https://api.kilo.ai/api/openrouter",
+      "baseUrl": "https://api.kilo.ai/api/openrouter/v1",
       "models": ["upstage/solar-mini-4-5-free", "kilo-auto/free"],
       "ctxLimit": 32000
     },

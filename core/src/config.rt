@@ -59,7 +59,7 @@ fn default_gateways() -> Vec<GatewayConfig> {
         GatewayConfig {
             name: "kilo".to_string(),
             enabled: true,
-            base_url: "https://api.kilo.ai/api/openrouter".to_string(),
+            base_url: "https://api.kilo.ai/api/openrouter/v1".to_string(),
             models: vec![
                 "upstage/solar-mini-4-5-free".to_string(),
                 "kilo-auto/free".to_string(),

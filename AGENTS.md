@@ -32,7 +32,7 @@ scripts/core-net-test.sh               # core -> buddy-net -> local TLS end-to-e
 cd net && cargo build --release --locked
 ```
 
-Rust 1.100.1 is installed. `scripts/rustc-check.sh --test` passes **121**
+Rust 1.100.1 is installed. `scripts/rustc-check.sh --test` passes **122**
 tests after preprocessing Rattle contracts, `#[never_panics]`, `#[targets]`,
 the `Model` impl and the `std::os::linux` shim. The mirror is a type check, not
 a proof.
@@ -44,9 +44,12 @@ a proof.
 - Pre-move baseline: 115 Rattle tests pass; 23/23 module theorems proved;
   CLI 16/16; e2e 12/12 (14/14 with signals); JavaScript 1,878 pass, 0 fail,
   11 skipped. See `docs/baseline.md`.
-- Step 4: 121 Rattle tests, 23/23 proofs, 21 buddy-net e2e checks, 6 core ->
+- Step 4: 122 Rattle tests, 23/23 proofs, 21 buddy-net e2e checks, 6 core ->
   buddy-net -> TLS checks. One real llm7 request returned HTTP 403 (provider
   block page) from an empty directory; no code or secrets were sent.
+- Pre-step-5: a non-JSON 403 now reports `status 403: response body is not
+  JSON`; Kilo succeeded from core (1.35 s) and JavaScript (4.34 s) in an empty
+  directory. Core Kilo `baseUrl` must end in `/v1`; the JS gateway appends it.
 - No new Rattle axioms. The six `os.rt` declarations are the whole boundary.
 - HTTPS gateways in `core/buddy.config.json` go through buddy-net at
   `net.proxyUrl`; the core sends absolute-form HTTP and never owns TLS. A

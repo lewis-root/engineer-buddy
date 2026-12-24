@@ -104,7 +104,7 @@ sources also build and test under the host Rust compiler, which is what the
 mirror column of the benchmarks measures:
 
 ```bash
-scripts/rattle-test.sh                # 121 passed; 0 failed
+scripts/rattle-test.sh                # 122 passed; 0 failed
 scripts/rustc-check.sh --release     # -> build/buddy-rustc
 ```
 
@@ -159,7 +159,7 @@ do and do not say.
 │   └── proofs/Lib.antt  the default tactic
 ├── net/                 buddy-net: the Rust TLS helper
 ├── bench/               microbenchmarks for both, and the comparison report
-├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 121
+├── scripts/             rattle-native.sh (the Rattle build), rattle-test.sh (the 122
 │                        tests), rattle-prove.sh (the prover), rustc-check.sh (the mirror)
 ├── build.sh             the stage-2 path: `rattle build`
 └── docs/                ten documents, including the two honest ones

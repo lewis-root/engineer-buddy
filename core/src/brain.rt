@@ -173,7 +173,10 @@ impl Gateway for OpenAiGateway {
                 Err(error) => {
                     last_error = GwError::Status {
                         status: response.status,
-                        message: format!("unparseable body at byte {}: {}", error.offset, error.message),
+                        message: format!(
+                            "response body is not JSON (parse error at byte {}: {})",
+                            error.offset, error.message
+                        ),
                     };
                     continue;
                 }
@@ -459,6 +462,36 @@ mod tests {
         );
         assert_eq!(router.chat(&[Message::user("x")], 10).unwrap().gateway, "b");
         assert!(router.state[0].parked_until_ms > now_ms());
+    }
+
+    #[test]
+    fn a_403_html_body_is_reported_as_non_json() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            stream
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 14\r\n\r\n<html>no</html>")
+                .unwrap();
+        });
+        let config = GatewayConfig {
+            name: "test".to_string(),
+            enabled: true,
+            base_url: format!("http://127.0.0.1:{}", port),
+            models: vec!["test".to_string()],
+            api_key: None,
+            ctx_limit: 1,
+        };
+        let gateway = OpenAiGateway::new(config, 1000, None);
+        let error = gateway.chat(&[Message::user("hi")], 8).unwrap_err();
+        assert!(error.message().contains("status 403"));
+        assert!(error.message().contains("not JSON"));
+        server.join().unwrap();
     }
 
     #[test]
