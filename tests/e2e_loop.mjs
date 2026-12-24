@@ -72,7 +72,7 @@ function run(command, args, cwd) {
   });
 }
 
-function workspace(mode) {
+function workspace(mode, base = model.url) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `buddy-e2e-${mode}-`));
   fs.writeFileSync(path.join(dir, 'app.js'), BUGGY);
   // Both shapes in one file: `gateways.blockrun` is what the port reads,
@@ -80,14 +80,14 @@ function workspace(mode) {
   const shared = {
     gatewayOrder: ['blockrun'],
     gateways: {
-      blockrun: { enabled: true, baseUrl: model.url, models: ['fake-model'] },
+      blockrun: { enabled: true, baseUrl: base, models: ['fake-model'] },
       kilo: { enabled: false },
       llm7: { enabled: false },
       pollinations: { enabled: false },
       duckai: { enabled: false },
       ollama: { enabled: false },
     },
-    providers: { blockrun: { enabled: true, baseUrl: model.url, models: ['fake-model'] } },
+    providers: { blockrun: { enabled: true, baseUrl: base, models: ['fake-model'] } },
     agent: { maxSteps: 6, maxTokens: 600 },
     permissions: mode === 'allow' ? { defaultMode: 'allow', allow: [], deny: [] } : { defaultMode: 'ask', allow: [], deny: [] },
   };
@@ -118,6 +118,24 @@ for (const [label, command, args] of [
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ── 1b. a prose final is not success: exit is non-zero and text is shown ───
+const prose = await startFakeModel({
+  policy: (messages) => {
+    const text = messages.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))).join('\n');
+    if (/TOOL OBSERVATION|replaced|wrote/.test(text)) return 'I could not finish';
+    return { tool: 'fs_write', args: { path: 'app.js', content: 'export function add(a, b) {\n  return a + b;\n}\n' } };
+  },
+});
+{
+  const dir = workspace('allow', prose.url);
+  const result = await run(RATTLE, ['-p', TASK], dir);
+  const output = `${result.stdout}${result.stderr}`;
+  ok('rattle: a prose-only final does not exit 0', result.code !== 0, `exit ${result.code}`);
+  ok('rattle: the prose failure is shown', /I could not finish/.test(output), output.slice(-300));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+await prose.close();
+
 // ── 2. writes denied: neither may touch the file ────────────────────────────
 for (const [label, command, args] of [
   ['rattle', RATTLE, ['-p', TASK]],
@@ -139,7 +157,7 @@ if (process.argv.includes('--approval')) {
     JSON.stringify(
       {
         gateways: { blockrun: { enabled: true, baseUrl: model.url, models: ['fake-model'] }, kilo: { enabled: false }, llm7: { enabled: false }, pollinations: { enabled: false }, duckai: { enabled: false }, ollama: { enabled: false } },
-        providers: { blockrun: { enabled: true, baseUrl: model.url, models: ['fake-model'] } },
+        providers: { blockrun: { enabled: true, baseUrl: base, models: ['fake-model'] } },
         agent: { maxSteps: 6, maxTokens: 400 },
         permissions: { defaultMode: 'ask', allow: [], deny: [] },
       },

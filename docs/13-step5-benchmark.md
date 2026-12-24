@@ -34,8 +34,8 @@ BUDDY_TOOL_ALLOW='fs_read,fs_write,fs_append,fs_replace,fs_edit,multi_edit,fs_li
 
 | side | median ms | p95 ms | failures |
 |---|---:|---:|---:|
-| Original (Node) | 152.124 | 159.250 | 0/10 |
-| Rattle (`buddy`) | 1.023 | 1.408 | 0/10 |
+| Original (Node) | 151.415 | 171.814 | 0/10 |
+| Rattle (`buddy`) | 1.026 | 1.288 | 0/10 |
 
 This is process startup only. It does not measure time to a usable interactive
 session or the first model reply.
@@ -70,11 +70,11 @@ equivalent in the operations available, but not byte-identical.
 
 | side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Original (13 allowed) | 10/10 | 378.262 | 399.488 | 0 | 121,254 | 121,872 | 9,089 | 3.0 |
-| Rattle (14 listed) | 10/10 | 136.413 | 137.190 | 0 | 7,682 | 7,848 | 4,138 | 3.0 |
+| Original (13 allowed) | 10/10 | 374.493 | 379.534 | 0 | 121,042 | 121,788 | 9,089 | 3.0 |
+| Rattle (14 listed) | 10/10 | 135.962 | 137.767 | 0 | 7,768 | 7,836 | 4,138 | 3.0 |
 
-With the same actionable menu, Rattle was 2.77x faster at the median, used
-15.8x less peak RSS, and consumed 2.20x fewer prompt tokens. Both sides passed
+With the same actionable menu, Rattle was 2.75x faster at the median, used
+15.6x less peak RSS, and consumed 2.20x fewer prompt tokens. Both sides passed
 10/10 with the same three model calls.
 
 The `BUDDY_TOOL_ALLOW` hook was added in `reference/src/terminal/repl.js` for
@@ -156,32 +156,30 @@ The benchmark's verifier reads the file independently, so it reported
 file check does not imply a successful protocol turn.
 
 The original run predates raw-reply capture, so its exact bytes were not
-retained. The reproduced failure shape is saved at
-`bench/step5-raw-reply-repro.txt`:
-
-```
-The bug in app.js is fixed: add() now returns a + b. I verified the source.
-```
-
-This reproduction is a scripted model, not a claim that the unknown real
-completion was byte-for-byte identical. The capture path now makes the next
-real failure inspectable.
+retained. The reproduced failure shape is a plain-text completion after a
+successful edit; it is not a claim that the unknown real completion was
+byte-for-byte identical. Set `BUDDY_DEBUG_RAW=1` to persist a completion to
+`<workspace>/.buddy/last-model-reply.txt`. That path is gitignored; no raw
+reply is committed. Without the flag the failure still prints the model text
+(clipped) in the protocol error.
 
 ### Fix
 
-- Every parse failure writes the completion to
+- With `BUDDY_DEBUG_RAW=1`, every parse failure writes the completion to
   `<workspace>/.buddy/last-model-reply.txt`. It contains only the completion,
   never prompts or headers; lines with credential-like markers
   (`Authorization:`, `api_key`, `bearer `, `sk-`, `ghp_`, `xoxb-`) are
-  redacted.
-- A plain-prose final is accepted as `say` only when (a) at least one write,
-  append, replace, multi-edit, bash or test step already succeeded, (b) the
-  reply contains no `{`, `[` or fence, and (c) it is not truncated. This
-  prevents a prose final from hiding a never-started task.
+  redacted. Without the flag no file is written.
+- A plain-prose final after a successful write/bash/test step is never
+  accepted as success. The model is asked once for a `say` step
+  (`{"tool":"say","message":"..."}`). If that reply is a valid `say` or
+  `finish`, the run succeeds; if it is prose, another tool call, invalid JSON
+  or no reply, `finished=false` and the failure includes the model's text.
 - A tool call whose `args` is not an object or null is rejected immediately as
   `InvalidArgs`. It is not executed and is not retried as prose.
 - Invalid JSON carrying tool syntax is never converted to a prose final.
-- Failures name the raw-reply file in the error message.
+- Raw completions are written only when `BUDDY_DEBUG_RAW=1`; `.buddy/` is
+  gitignored and raw files are not committed.
 
 ### Tests
 
@@ -194,19 +192,23 @@ scripts/rattle-test.sh --filter buddy::agent::tests::invalid_tool
 It failed because the raw-reply file did not exist. After the fix:
 
 ```text
-127 passed, 0 failed
+129 passed, 0 failed
 ```
 
 New tests include:
 
 - `protocol::tests::non_object_arguments_are_rejected`
 - `agent::tests::invalid_tool_arguments_are_rejected_and_the_raw_reply_is_saved`
-- `agent::tests::prose_after_a_successful_edit_is_a_final_answer_not_an_invalid_tool`
+- `agent::tests::prose_after_a_successful_edit_is_reasked_as_a_say_step`
 - `agent::tests::invalid_tool_after_an_edit_is_not_salvaged_as_prose`
 - `agent::tests::raw_reply_redacts_credential_lines`
+- `agent::tests::prose_that_cannot_be_reasked_keeps_finished_false`
+- `agent::tests::raw_reply_is_not_saved_without_the_debug_flag`
 
-The prose reproduction now exits 0 and reports the prose as the result. Invalid
-tool arguments still exit 1 and preserve the raw reply.
+The valid-say reproduction exits 0. A prose-only reproduction (`I could not
+finish`) exits 1 and prints that text in the failure. `tests/e2e_loop.mjs`
+now checks that process-level exit directly; it passed 14/14 (16/16 with
+signals). Invalid tool arguments also exit 1.
 
 ## Limitations and remaining work
 
@@ -229,10 +231,10 @@ tool arguments still exit 1 and preserve the raw reply.
    loop overhead. Startup is `--version`, not full session readiness.
 7. RSS is sampled every 1 ms from `/proc`; a very short peak can be missed.
    Peak values include the buddy-net helper and child shells.
-8. The prose fallback is deliberately narrow, but it can end a run early after
-   the first successful write if the model answers in prose. This is a
-   trade-off to avoid the observed false exit 1; it is not a general prose
-   protocol.
+8. A prose final after a successful write costs one extra model call asking
+   for a `say` step. If the model still cannot produce one, the run fails and
+   the text is shown; prose is never treated as success. This can make a
+   merely verbose model fail rather than pass.
 9. Token counts in the fake phase use the harness's four-chars-per-token
    estimate. Real counts are provider-reported and were not available for a
    complete ten-run comparison.
@@ -245,7 +247,6 @@ tool arguments still exit 1 and preserve the raw reply.
 - `bench/fake-task-results-unfiltered.json` — prompt bytes for the full catalog.
 - `bench/fake-task-results-filtered.json` — prompt bytes for the equal menu.
 - `bench/step5-real-partial.txt` — real-run log and quota failures.
-- `bench/step5-raw-reply-repro.txt` — saved prose reply from the reproduction.
 - `bench/step5-protocol-test-before.txt` — the failing test run before the fix.
 - `core/src/agent.rt`, `core/src/protocol.rt` — capture and rejection changes.
 - `reference/src/terminal/repl.js` — benchmark-only tool allowlist hook.

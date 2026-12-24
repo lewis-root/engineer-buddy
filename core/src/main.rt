@@ -179,6 +179,7 @@ fn agent_config(config: &Config) -> AgentConfig {
         max_steps: config.max_steps,
         max_tokens: config.max_tokens,
         max_observation_chars: 4000,
+        debug_raw: std::env::var("BUDDY_DEBUG_RAW").map(|value| value == "1").unwrap_or(false),
     }
 }
 

@@ -1,16 +1,16 @@
 {
-  "generatedAt": "2026-12-24T12:31:23Z",
+  "generatedAt": "2026-12-24T12:49:07Z",
   "model": "fake-model",
   "startup": {
     "original": {
-      "median_ms": 152.124,
-      "p95_ms": 159.25,
+      "median_ms": 151.415,
+      "p95_ms": 171.814,
       "failures": 0,
       "runs": 10
     },
     "rattle": {
-      "median_ms": 1.023,
-      "p95_ms": 1.408,
+      "median_ms": 1.026,
+      "p95_ms": 1.288,
       "failures": 0,
       "runs": 10
     }
@@ -26,7 +26,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 382.843,
+      "wall_ms": 377.949,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -38,8 +38,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 121740,
-      "buddy_peak_rss_kb": 121740,
+      "peak_rss_kb": 120824,
+      "buddy_peak_rss_kb": 120824,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -49,7 +49,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-6rrk8lz6/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-f11v4fls/buddy.config.json"
       ]
     },
     {
@@ -61,7 +61,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 135.874,
+      "wall_ms": 135.342,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -73,9 +73,9 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7668,
-      "buddy_peak_rss_kb": 3088,
-      "helper_peak_rss_kb": 4580,
+      "peak_rss_kb": 7808,
+      "buddy_peak_rss_kb": 3116,
+      "helper_peak_rss_kb": 4692,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
         "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
@@ -96,7 +96,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 137.019,
+      "wall_ms": 135.965,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -108,12 +108,12 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7848,
-      "buddy_peak_rss_kb": 3076,
-      "helper_peak_rss_kb": 4772,
+      "peak_rss_kb": 7776,
+      "buddy_peak_rss_kb": 3068,
+      "helper_peak_rss_kb": 4712,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
-        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
+        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(43 ms, blockrun)\u001b[0m",
         "",
         "\u001b[1mresult\u001b[0m",
         "{\"message\":\"edit already attempted\"}",
@@ -131,7 +131,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 390.185,
+      "wall_ms": 369.577,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -143,8 +143,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 120992,
-      "buddy_peak_rss_kb": 120992,
+      "peak_rss_kb": 121064,
+      "buddy_peak_rss_kb": 121064,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -154,7 +154,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-mf9o946c/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-kvbit73s/buddy.config.json"
       ]
     },
     {
@@ -166,7 +166,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 373.548,
+      "wall_ms": 371.286,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -178,8 +178,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 121364,
-      "buddy_peak_rss_kb": 121364,
+      "peak_rss_kb": 120592,
+      "buddy_peak_rss_kb": 120592,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -189,7 +189,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-fz36qp8x/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-83c3yqt9/buddy.config.json"
       ]
     },
     {
@@ -201,7 +201,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 136.624,
+      "wall_ms": 135.412,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -214,11 +214,11 @@
       ],
       "call_errors": [],
       "peak_rss_kb": 7656,
-      "buddy_peak_rss_kb": 3032,
-      "helper_peak_rss_kb": 4624,
+      "buddy_peak_rss_kb": 3124,
+      "helper_peak_rss_kb": 4532,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
-        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
+        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(45 ms, blockrun)\u001b[0m",
         "",
         "\u001b[1mresult\u001b[0m",
         "{\"message\":\"edit already attempted\"}",
@@ -236,7 +236,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 135.532,
+      "wall_ms": 136.477,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -248,149 +248,149 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7744,
-      "buddy_peak_rss_kb": 3084,
-      "helper_peak_rss_kb": 4660,
-      "output_tail": [
-        "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
-        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
-        "",
-        "\u001b[1mresult\u001b[0m",
-        "{\"message\":\"edit already attempted\"}",
-        "\u001b[2m3 call(s), ~4084 tokens in / ~54 out (reported by gateway), total ~4138\u001b[0m",
-        "",
-        "[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
-      ]
-    },
-    {
-      "side": "original",
-      "task": "fix-bug",
-      "run": 3,
-      "exit_code": 0,
-      "signal": null,
-      "timed_out": false,
-      "verified": true,
-      "verify_error": "",
-      "wall_ms": 376.109,
-      "model_calls": 3,
-      "http_attempts": 3,
-      "prompt_tokens": 9038,
-      "completion_tokens": 51,
-      "errors": 0,
-      "call_statuses": [
-        200,
-        200,
-        200
-      ],
-      "call_errors": [],
-      "peak_rss_kb": 121408,
-      "buddy_peak_rss_kb": 121408,
-      "helper_peak_rss_kb": 0,
-      "output_tail": [
-        "  \u2502 + return a + b;",
-        "  \u23bf \u2713 OK replaced snippet in app.js",
-        "",
-        "\u25cf Buddy",
-        "{\"message\":\"fixed add()\"}",
-        "",
-        "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-lj9drhnc/buddy.config.json"
-      ]
-    },
-    {
-      "side": "original",
-      "task": "fix-bug",
-      "run": 4,
-      "exit_code": 0,
-      "signal": null,
-      "timed_out": false,
-      "verified": true,
-      "verify_error": "",
-      "wall_ms": 380.251,
-      "model_calls": 3,
-      "http_attempts": 3,
-      "prompt_tokens": 9038,
-      "completion_tokens": 51,
-      "errors": 0,
-      "call_statuses": [
-        200,
-        200,
-        200
-      ],
-      "call_errors": [],
-      "peak_rss_kb": 120696,
-      "buddy_peak_rss_kb": 120696,
-      "helper_peak_rss_kb": 0,
-      "output_tail": [
-        "  \u2502 + return a + b;",
-        "  \u23bf \u2713 OK replaced snippet in app.js",
-        "",
-        "\u25cf Buddy",
-        "{\"message\":\"fixed add()\"}",
-        "",
-        "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-9ltrml_l/buddy.config.json"
-      ]
-    },
-    {
-      "side": "rattle",
-      "task": "fix-bug",
-      "run": 4,
-      "exit_code": 0,
-      "signal": null,
-      "timed_out": false,
-      "verified": true,
-      "verify_error": "",
-      "wall_ms": 136.203,
-      "model_calls": 3,
-      "http_attempts": 3,
-      "prompt_tokens": 4084,
-      "completion_tokens": 54,
-      "errors": 0,
-      "call_statuses": [
-        200,
-        200,
-        200
-      ],
-      "call_errors": [],
-      "peak_rss_kb": 7764,
-      "buddy_peak_rss_kb": 2996,
-      "helper_peak_rss_kb": 4768,
-      "output_tail": [
-        "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
-        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
-        "",
-        "\u001b[1mresult\u001b[0m",
-        "{\"message\":\"edit already attempted\"}",
-        "\u001b[2m3 call(s), ~4084 tokens in / ~54 out (reported by gateway), total ~4138\u001b[0m",
-        "",
-        "[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
-      ]
-    },
-    {
-      "side": "rattle",
-      "task": "fix-bug",
-      "run": 5,
-      "exit_code": 0,
-      "signal": null,
-      "timed_out": false,
-      "verified": true,
-      "verify_error": "",
-      "wall_ms": 137.19,
-      "model_calls": 3,
-      "http_attempts": 3,
-      "prompt_tokens": 4084,
-      "completion_tokens": 54,
-      "errors": 0,
-      "call_statuses": [
-        200,
-        200,
-        200
-      ],
-      "call_errors": [],
-      "peak_rss_kb": 7632,
+      "peak_rss_kb": 7760,
       "buddy_peak_rss_kb": 3016,
-      "helper_peak_rss_kb": 4620,
+      "helper_peak_rss_kb": 4744,
+      "output_tail": [
+        "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
+        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
+        "",
+        "\u001b[1mresult\u001b[0m",
+        "{\"message\":\"edit already attempted\"}",
+        "\u001b[2m3 call(s), ~4084 tokens in / ~54 out (reported by gateway), total ~4138\u001b[0m",
+        "",
+        "[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
+      ]
+    },
+    {
+      "side": "original",
+      "task": "fix-bug",
+      "run": 3,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "verified": true,
+      "verify_error": "",
+      "wall_ms": 373.276,
+      "model_calls": 3,
+      "http_attempts": 3,
+      "prompt_tokens": 9038,
+      "completion_tokens": 51,
+      "errors": 0,
+      "call_statuses": [
+        200,
+        200,
+        200
+      ],
+      "call_errors": [],
+      "peak_rss_kb": 121788,
+      "buddy_peak_rss_kb": 121788,
+      "helper_peak_rss_kb": 0,
+      "output_tail": [
+        "  \u2502 + return a + b;",
+        "  \u23bf \u2713 OK replaced snippet in app.js",
+        "",
+        "\u25cf Buddy",
+        "{\"message\":\"fixed add()\"}",
+        "",
+        "",
+        "[buddy] config: /tmp/buddy-step5-fix-bug-admg996f/buddy.config.json"
+      ]
+    },
+    {
+      "side": "original",
+      "task": "fix-bug",
+      "run": 4,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "verified": true,
+      "verify_error": "",
+      "wall_ms": 372.643,
+      "model_calls": 3,
+      "http_attempts": 3,
+      "prompt_tokens": 9038,
+      "completion_tokens": 51,
+      "errors": 0,
+      "call_statuses": [
+        200,
+        200,
+        200
+      ],
+      "call_errors": [],
+      "peak_rss_kb": 121056,
+      "buddy_peak_rss_kb": 121056,
+      "helper_peak_rss_kb": 0,
+      "output_tail": [
+        "  \u2502 + return a + b;",
+        "  \u23bf \u2713 OK replaced snippet in app.js",
+        "",
+        "\u25cf Buddy",
+        "{\"message\":\"fixed add()\"}",
+        "",
+        "",
+        "[buddy] config: /tmp/buddy-step5-fix-bug-qus6f00y/buddy.config.json"
+      ]
+    },
+    {
+      "side": "rattle",
+      "task": "fix-bug",
+      "run": 4,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "verified": true,
+      "verify_error": "",
+      "wall_ms": 135.959,
+      "model_calls": 3,
+      "http_attempts": 3,
+      "prompt_tokens": 4084,
+      "completion_tokens": 54,
+      "errors": 0,
+      "call_statuses": [
+        200,
+        200,
+        200
+      ],
+      "call_errors": [],
+      "peak_rss_kb": 7836,
+      "buddy_peak_rss_kb": 3108,
+      "helper_peak_rss_kb": 4728,
+      "output_tail": [
+        "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
+        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
+        "",
+        "\u001b[1mresult\u001b[0m",
+        "{\"message\":\"edit already attempted\"}",
+        "\u001b[2m3 call(s), ~4084 tokens in / ~54 out (reported by gateway), total ~4138\u001b[0m",
+        "",
+        "[buddy] harness: created systemprompt.md, guardrails.md, MEMORY.md, tool_guidance.md, skills/commit-message/SKILL.md"
+      ]
+    },
+    {
+      "side": "rattle",
+      "task": "fix-bug",
+      "run": 5,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "verified": true,
+      "verify_error": "",
+      "wall_ms": 135.533,
+      "model_calls": 3,
+      "http_attempts": 3,
+      "prompt_tokens": 4084,
+      "completion_tokens": 54,
+      "errors": 0,
+      "call_statuses": [
+        200,
+        200,
+        200
+      ],
+      "call_errors": [],
+      "peak_rss_kb": 7600,
+      "buddy_peak_rss_kb": 3088,
+      "helper_peak_rss_kb": 4512,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
         "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
@@ -411,7 +411,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 378.387,
+      "wall_ms": 376.081,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -423,8 +423,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 120660,
-      "buddy_peak_rss_kb": 120660,
+      "peak_rss_kb": 121696,
+      "buddy_peak_rss_kb": 121696,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -434,7 +434,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-zl1rbmfj/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-6tt6k9_4/buddy.config.json"
       ]
     },
     {
@@ -446,7 +446,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 399.488,
+      "wall_ms": 379.534,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -458,8 +458,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 121304,
-      "buddy_peak_rss_kb": 121304,
+      "peak_rss_kb": 120780,
+      "buddy_peak_rss_kb": 120780,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -469,7 +469,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-n4vytp1o/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-eemj8bpv/buddy.config.json"
       ]
     },
     {
@@ -481,7 +481,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 136.632,
+      "wall_ms": 136.031,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -493,9 +493,9 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7680,
-      "buddy_peak_rss_kb": 3000,
-      "helper_peak_rss_kb": 4680,
+      "peak_rss_kb": 7788,
+      "buddy_peak_rss_kb": 3096,
+      "helper_peak_rss_kb": 4692,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
         "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
@@ -516,7 +516,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 135.419,
+      "wall_ms": 135.365,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -528,12 +528,12 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7620,
-      "buddy_peak_rss_kb": 2992,
-      "helper_peak_rss_kb": 4628,
+      "peak_rss_kb": 7584,
+      "buddy_peak_rss_kb": 2996,
+      "helper_peak_rss_kb": 4588,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
-        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
+        "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(43 ms, blockrun)\u001b[0m",
         "",
         "\u001b[1mresult\u001b[0m",
         "{\"message\":\"edit already attempted\"}",
@@ -551,7 +551,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 370.172,
+      "wall_ms": 377.693,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -563,8 +563,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 120956,
-      "buddy_peak_rss_kb": 120956,
+      "peak_rss_kb": 121068,
+      "buddy_peak_rss_kb": 121068,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -574,7 +574,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-e3theu1a/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-jzdjz_rf/buddy.config.json"
       ]
     },
     {
@@ -586,7 +586,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 378.136,
+      "wall_ms": 375.709,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -598,8 +598,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 121204,
-      "buddy_peak_rss_kb": 121204,
+      "peak_rss_kb": 120304,
+      "buddy_peak_rss_kb": 120304,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -609,7 +609,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-cp22o03p/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-ezs8d4op/buddy.config.json"
       ]
     },
     {
@@ -621,7 +621,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 135.58,
+      "wall_ms": 137.767,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -633,9 +633,9 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7812,
-      "buddy_peak_rss_kb": 3108,
-      "helper_peak_rss_kb": 4704,
+      "peak_rss_kb": 7692,
+      "buddy_peak_rss_kb": 3036,
+      "helper_peak_rss_kb": 4656,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
         "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
@@ -656,7 +656,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 136.901,
+      "wall_ms": 135.985,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 4084,
@@ -668,9 +668,9 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 7684,
-      "buddy_peak_rss_kb": 3032,
-      "helper_peak_rss_kb": 4652,
+      "peak_rss_kb": 7824,
+      "buddy_peak_rss_kb": 3092,
+      "helper_peak_rss_kb": 4732,
       "output_tail": [
         "    \u001b[2mreplaced 1 occurrence(s) in app.js\u001b[0m",
         "  \u001b[2mstep 3\u001b[0m \u001b[1mfinish\u001b[0m \u001b[32mok\u001b[0m \u001b[2m(44 ms, blockrun)\u001b[0m",
@@ -691,7 +691,7 @@
       "timed_out": false,
       "verified": true,
       "verify_error": "",
-      "wall_ms": 375.405,
+      "wall_ms": 372.746,
       "model_calls": 3,
       "http_attempts": 3,
       "prompt_tokens": 9038,
@@ -703,8 +703,8 @@
         200
       ],
       "call_errors": [],
-      "peak_rss_kb": 121872,
-      "buddy_peak_rss_kb": 121872,
+      "peak_rss_kb": 121028,
+      "buddy_peak_rss_kb": 121028,
       "helper_peak_rss_kb": 0,
       "output_tail": [
         "  \u2502 + return a + b;",
@@ -714,7 +714,7 @@
         "{\"message\":\"fixed add()\"}",
         "",
         "",
-        "[buddy] config: /tmp/buddy-step5-fix-bug-_7gd4v2k/buddy.config.json"
+        "[buddy] config: /tmp/buddy-step5-fix-bug-ynntw8w_/buddy.config.json"
       ]
     }
   ],
@@ -749,10 +749,10 @@
       "runs": 10,
       "passes": 10,
       "failures": 0,
-      "median_ms": 378.262,
-      "p95_ms": 399.488,
-      "median_peak_rss_kb": 121254.0,
-      "max_peak_rss_kb": 121872,
+      "median_ms": 374.493,
+      "p95_ms": 379.534,
+      "median_peak_rss_kb": 121042.0,
+      "max_peak_rss_kb": 121788,
       "median_tokens": 9089.0,
       "total_tokens": 90890,
       "median_calls": 3.0
@@ -761,10 +761,10 @@
       "runs": 10,
       "passes": 10,
       "failures": 0,
-      "median_ms": 136.413,
-      "p95_ms": 137.19,
-      "median_peak_rss_kb": 7682.0,
-      "max_peak_rss_kb": 7848,
+      "median_ms": 135.962,
+      "p95_ms": 137.767,
+      "median_peak_rss_kb": 7768.0,
+      "max_peak_rss_kb": 7836,
       "median_tokens": 4138.0,
       "total_tokens": 41380,
       "median_calls": 3.0

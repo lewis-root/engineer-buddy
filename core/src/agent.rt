@@ -17,11 +17,13 @@ pub struct AgentConfig {
     pub max_steps: usize,
     pub max_tokens: usize,
     pub max_observation_chars: usize,
+    /// Opt-in only: write unparsed completions to .buddy/last-model-reply.txt.
+    pub debug_raw: bool,
 }
 
 impl Default for AgentConfig {
     fn default() -> AgentConfig {
-        AgentConfig { max_steps: 25, max_tokens: 1200, max_observation_chars: 4000 }
+        AgentConfig { max_steps: 25, max_tokens: 1200, max_observation_chars: 4000, debug_raw: false }
     }
 }
 
@@ -57,6 +59,8 @@ pub const BUDGET_WARNING: &str = "BUDGET WARNING: only 2 steps remain. Wrap up N
 pub const FINAL_STEP: &str = "FINAL STEP: this is your last step. Do NOT call a tool. Respond with {\"tool\":\"finish\",\"result\":...} where result is your complete final report based on what you have gathered.";
 
 pub const BUDGET_EXHAUSTED: &str = "BUDGET EXHAUSTED: stop calling tools immediately. Reply with EXACTLY ONE JSON object: {\"tool\":\"finish\",\"result\":\"<your complete final report based on what you gathered so far>\"}. A partial answer is required — report what you know now.";
+
+pub const SAY_STEP_MSG: &str = "You replied in prose. Do not reply in prose. Send your final answer as EXACTLY ONE JSON object: {\"tool\":\"say\",\"message\":\"<your final answer>\"}. If you cannot finish, say that in the message. No other text.";
 
 /// The protocol preamble plus the tool menu.
 pub fn system_prompt(tools: &[ToolSpec], extra: &str) -> String {
@@ -112,8 +116,11 @@ fn is_plain_prose(text: &str) -> bool {
 }
 
 /// Preserve the completion that could not be parsed, without request headers,
-/// prompts or credentials. Diagnostic writes never fail the run.
-fn save_raw_reply(root: &str, text: &str) {
+/// prompts or credentials. This is opt-in only and never fails the run.
+fn save_raw_reply(root: &str, text: &str, debug: bool) {
+    if !debug {
+        return;
+    }
     let directory = format!("{}/.buddy", root);
     let _ = std::fs::create_dir_all(&directory);
     let mut safe = String::with_capacity(text.len());
@@ -138,6 +145,14 @@ fn save_raw_reply(root: &str, text: &str) {
     let _ = std::fs::write(format!("{}/last-model-reply.txt", directory), safe);
 }
 
+/// Keep the model's text visible in the failure without saving it unless the
+/// debug flag is on.
+fn failure_with_text(reason: &str, text: &str) -> GwError {
+    let shown = clip(text.trim(), 500);
+    let shown = if shown.is_empty() { "(empty reply)" } else { shown.as_str() };
+    GwError::Network(format!("protocol violation after repair: {}; model said: {}", reason, shown))
+}
+
 /// Ask for one step, repairing a malformed reply at most twice.
 fn ask_step(
     router: &mut Router,
@@ -145,7 +160,8 @@ fn ask_step(
     config: &AgentConfig,
     ledger: &mut Ledger,
     root: &str,
-    allow_prose_final: bool,
+    can_ask_say: bool,
+    debug_raw: bool,
 ) -> Result<(protocol::Step, String, String, u64, bool), GwError> {
     let before = chars_in(history);
     let reply = router.chat(history, config.max_tokens)?;
@@ -157,51 +173,48 @@ fn ask_step(
         Err(first_error) => {
             let truncated = reply.truncated || protocol::looks_truncated(&reply.text);
             let first_text = reply.text.clone();
-            save_raw_reply(root, &first_text);
+            save_raw_reply(root, &first_text, debug_raw);
             if first_error == ProtocolError::NoValue
                 && !truncated
-                && allow_prose_final
+                && can_ask_say
                 && is_plain_prose(&first_text)
             {
-                let step = protocol::Step {
-                    tool: "say".to_string(),
-                    args: json::object(vec![("message", Json::Str(first_text.trim().to_string()))]),
-                    result: None,
+                history.push(Message::assistant(&clip(&first_text, 700)));
+                history.push(Message::user(SAY_STEP_MSG));
+                let before_say = chars_in(history);
+                let say_reply = match router.chat(history, config.max_tokens) {
+                    Ok(value) => value,
+                    Err(error) => return Err(failure_with_text(&error.message(), &first_text)),
                 };
-                return Ok((step, reply.model, reply.gateway, reply.latency_ms, false));
+                ledger.record(say_reply.usage, before_say, say_reply.text.chars().count());
+                save_raw_reply(root, &say_reply.text, debug_raw);
+                return match protocol::parse_step(&say_reply.text) {
+                    Ok(step) if is_finish(&step.tool) => {
+                        Ok((step, say_reply.model, say_reply.gateway, say_reply.latency_ms, true))
+                    }
+                    Ok(_) => Err(failure_with_text("expected a say step", &say_reply.text)),
+                    Err(error) => Err(failure_with_text(error.reason(), &say_reply.text)),
+                };
             }
             if first_error == ProtocolError::InvalidArgs {
-                return Err(GwError::Network(format!(
-                    "protocol violation: {} (raw reply: .buddy/last-model-reply.txt)",
-                    first_error.reason()
-                )));
+                return Err(failure_with_text(first_error.reason(), &first_text));
             }
             history.push(Message::assistant(&clip(&first_text, 700)));
             history.push(Message::user(if truncated { TRUNCATION_MSG } else { GENERIC_MSG }));
 
             let boost = if truncated { (config.max_tokens * 2).min(6000) } else { config.max_tokens };
             let before_retry = chars_in(history);
-            let retry = router.chat(history, boost)?;
+            let retry = match router.chat(history, boost) {
+                Ok(value) => value,
+                Err(error) => return Err(failure_with_text(&error.message(), &first_text)),
+            };
             ledger.record(retry.usage, before_retry, retry.text.chars().count());
             repaired = true;
 
             match protocol::parse_step(&retry.text) {
                 Ok(step) => Ok((step, retry.model, retry.gateway, retry.latency_ms, repaired)),
                 Err(second_error) => {
-                    save_raw_reply(root, &retry.text);
-                    if first_error == ProtocolError::NoValue
-                        && second_error == ProtocolError::NoValue
-                        && !truncated
-                        && allow_prose_final
-                        && is_plain_prose(&retry.text)
-                    {
-                        let step = protocol::Step {
-                            tool: "say".to_string(),
-                            args: json::object(vec![("message", Json::Str(retry.text.trim().to_string()))]),
-                            result: None,
-                        };
-                        return Ok((step, retry.model, retry.gateway, retry.latency_ms, repaired));
-                    }
+                    save_raw_reply(root, &retry.text, debug_raw);
                     if truncated && protocol::looks_truncated(&retry.text) {
                         history.push(Message::assistant(&clip(&retry.text, 700)));
                         history.push(Message::user(TRUNCATION_MSG));
@@ -211,25 +224,19 @@ fn ask_step(
                         match protocol::parse_step(&third.text) {
                             Ok(step) => Ok((step, third.model, third.gateway, third.latency_ms, true)),
                             Err(third_error) => {
-                                save_raw_reply(root, &third.text);
+                                save_raw_reply(root, &third.text, debug_raw);
                                 history.truncate(history.len().saturating_sub(4));
                                 let reason = if third_error == ProtocolError::Empty {
                                     "empty reply"
                                 } else {
                                     third_error.reason()
                                 };
-                                Err(GwError::Network(format!(
-                                    "protocol violation after repair: {} (raw reply: .buddy/last-model-reply.txt)",
-                                    reason
-                                )))
+                                Err(failure_with_text(reason, &third.text))
                             }
                         }
                     } else {
                         history.truncate(history.len().saturating_sub(2));
-                        Err(GwError::Network(format!(
-                            "protocol violation after repair: {} (raw reply: .buddy/last-model-reply.txt)",
-                            second_error.reason()
-                        )))
+                        Err(failure_with_text(second_error.reason(), &retry.text))
                     }
                 }
             }
@@ -284,6 +291,7 @@ pub fn run(
             &mut ledger,
             &dispatcher.root,
             did_work,
+            config.debug_raw,
         ) {
             Ok(parts) => parts,
             Err(error) => {
@@ -534,7 +542,8 @@ mod tests {
         ]);
         let root = temp_root("raw-invalid");
         let dispatcher = dispatcher(&root);
-        let result = run(&mut router, &dispatcher, "", "read a", &AgentConfig::default());
+        let config = AgentConfig { max_steps: 25, max_tokens: 1200, max_observation_chars: 4000, debug_raw: true };
+        let result = run(&mut router, &dispatcher, "", "read a", &config);
         assert!(!result.finished);
         assert!(result.failure.unwrap().contains("arguments must be an object"));
         let raw = std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).unwrap();
@@ -542,18 +551,40 @@ mod tests {
     }
 
     #[test]
-    fn prose_after_a_successful_edit_is_a_final_answer_not_an_invalid_tool() {
+    fn prose_after_a_successful_edit_is_reasked_as_a_say_step() {
         let mut router = scripted(&[
             "{\"tool\":\"fs_write\",\"args\":{\"path\":\"a.txt\",\"content\":\"hi\"}}",
             "I wrote a.txt.",
+            "{\"tool\":\"say\",\"message\":\"I wrote a.txt.\"}",
         ]);
         let root = temp_root("prose-final");
         let dispatcher = dispatcher(&root);
-        let result = run(&mut router, &dispatcher, "", "write a", &AgentConfig::default());
+        let config = AgentConfig { max_steps: 25, max_tokens: 1200, max_observation_chars: 4000, debug_raw: true };
+        let result = run(&mut router, &dispatcher, "", "write a", &config);
         assert!(result.finished);
         assert_eq!(result.result.unwrap().as_str(), Some("I wrote a.txt."));
         let raw = std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).unwrap();
-        assert_eq!(raw, "I wrote a.txt.");
+        assert_eq!(raw, "{\"tool\":\"say\",\"message\":\"I wrote a.txt.\"}");
+    }
+
+    #[test]
+    fn prose_that_cannot_be_reasked_keeps_finished_false() {
+        let mut router = scripted(&[
+            "{\"tool\":\"fs_write\",\"args\":{\"path\":\"a.txt\",\"content\":\"hi\"}}",
+            "I could not finish",
+        ]);
+        let root = temp_root("prose-fail");
+        let dispatcher = dispatcher(&root);
+        let result = run(&mut router, &dispatcher, "", "write a", &AgentConfig::default());
+        assert!(!result.finished);
+        assert!(result.failure.unwrap().contains("I could not finish"));
+    }
+
+    #[test]
+    fn raw_reply_is_not_saved_without_the_debug_flag() {
+        let root = temp_root("raw-off");
+        save_raw_reply(&root, "I could not finish", false);
+        assert!(std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).is_err());
     }
 
     #[test]
@@ -576,6 +607,7 @@ mod tests {
         save_raw_reply(
             &root,
             "finished\nAuthorization: Bearer sk-secret\napi_key=ghp_secret\n",
+            true,
         );
         let raw = std::fs::read_to_string(format!("{}/.buddy/last-model-reply.txt", root)).unwrap();
         assert_eq!(raw, "finished\n[redacted line]\n[redacted line]\n");
@@ -617,7 +649,7 @@ mod tests {
         let mut router = scripted(&refs);
         let root = temp_root("cap");
         let dispatcher = dispatcher(&root);
-        let config = AgentConfig { max_steps: 20, max_tokens: 100, max_observation_chars: 500 };
+        let config = AgentConfig { max_steps: 20, max_tokens: 100, max_observation_chars: 500, debug_raw: false };
         let result = run(&mut router, &dispatcher, "", "loop", &config);
         // The 13th bash call is refused by the cap.
         let refused = result
@@ -639,7 +671,7 @@ mod tests {
         let mut router = scripted(&refs);
         let root = temp_root("budget");
         let dispatcher = dispatcher(&root);
-        let config = AgentConfig { max_steps: 2, max_tokens: 100, max_observation_chars: 500 };
+        let config = AgentConfig { max_steps: 2, max_tokens: 100, max_observation_chars: 500, debug_raw: false };
         let result = run(&mut router, &dispatcher, "", "explore", &config);
         assert!(result.finished);
         assert!(result.steps.last().unwrap().forced);

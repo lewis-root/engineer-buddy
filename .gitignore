@@ -14,3 +14,6 @@ target/
 reference/node_modules/
 core/bazel-*
 net/target/
+
+# Raw model replies are debug-only and local
+bench/*raw*reply*
