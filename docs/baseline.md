@@ -18,3 +18,7 @@ numbers.
 The executable is unproved because it calls the six foreign functions in
 `core/src/os.rt`; the module theorems are proved. This distinction is kept in
 every later report.
+
+Step 3 installed Rust 1.100.1. `scripts/rustc-check.sh --test` now passes
+115 tests after the mirror preprocessing (contracts, `#[never_panics]`,
+`#[targets]`, `Model` impl, and a `std::os::linux` shim).

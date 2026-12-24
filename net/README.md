@@ -1,11 +1,8 @@
 # buddy-net — the Rust network helper
 
-Status: **planned for step 3**. This directory is intentionally empty of code
-until then.
-
-`buddy-net` is the only component allowed to speak TLS. The Rattle agent sends
-plain HTTP/1.1 to it over loopback; `buddy-net` performs the HTTPS request and
-streams the response back.
+Status: **implemented in step 3**. The Rattle core speaks plain HTTP/1.1 to
+this process; `buddy-net` performs the HTTPS request and streams the response
+back. No DuckAI adapter exists or is planned here.
 
 ## Contract
 
@@ -13,16 +10,41 @@ streams the response back.
 - Verifies the certificate chain and hostname with `rustls`; system roots by
   default, an explicit `--ca-file` for tests. No plaintext fallback.
 - Allows only the hosts named by the configuration (`--allow` repeated, or the
-  gateway hosts read from the config). No wildcard by default.
+  gateway hosts read from `--config`). No wildcard.
 - Allows port 443 only; a test port is opt-in (`--allow-port`).
 - **Does not follow redirects.** A 3xx is returned to the caller unchanged.
 - **Does not read `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NO_PROXY`.**
-  It connects directly to the allowlisted host.
+  `ureq`'s environment lookup is disabled and the process connects directly.
 - Rejects `CONNECT`, `Transfer-Encoding`, duplicate `Content-Length`, and
-  bodies over the configured cap.
+  bodies over `--max-request-bytes`.
 - Never logs headers, bodies, tokens or URLs with query strings. Errors are
   redacted.
 - Streams response bytes to the client as they arrive, so SSE works.
+- Timeouts: connect, read, write and a total deadline; size caps for request
+  and response bodies.
+
+## Build and test
+
+```bash
+cd net
+cargo build --release --locked          # -> net/target/release/buddy-net
+../scripts/net-test.sh                  # builds, then 19 end-to-end checks
+```
+
+`Cargo.lock` is committed. Dependencies: `ureq` 2.12 (rustls backend),
+`rustls` 0.23 with the `ring` provider, `rustls-native-certs`,
+`rustls-pemfile`, and `serde_json`.
+
+The tests use a generated test CA and a local Python HTTPS server. They cover a
+valid certificate, an untrusted certificate, a wrong hostname, an expired
+certificate, a redirect (returned, not followed), a blocked host, proxy
+environment variables, streamed chunks arriving before the reply ends, request
+and response size limits, a timeout, an allowlist read from the config, and the
+default refusal of non-443 ports. They use no external network and no
+JavaScript.
+
+Measured on this machine: idle RSS about **3.7 MiB**, peak RSS about
+**4.8 MiB**; release binary about **3.3 MB**.
 
 ## Rattle side
 
@@ -30,11 +52,9 @@ streams the response back.
 to `http://127.0.0.1:<port>`. No TLS, no new axioms: the existing TCP client and
 the six `os.rt` declarations are unchanged.
 
-## Build and test (step 3)
+## Config
 
-- Rust stable toolchain (rustup; not installed yet).
-- `cargo build --release` in `net/`.
-- Unit tests for request parsing, allowlist and port policy.
-- Integration tests with `openssl s_server` and a generated test CA: valid,
-  untrusted, wrong hostname, expired; assert no plaintext request reaches the
-  server and no redirect is followed.
+`--config PATH` reads a Buddy JSON config. It collects `https://` hosts from
+every `gateways[*].baseUrl` and every string in `net.allowHosts`. `--allow`
+adds a host explicitly. An empty allowlist starts the proxy but refuses every
+request with 403.

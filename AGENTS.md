@@ -10,11 +10,11 @@ reference implementation.
 | `core/src/*.rt` | Rattle agent core: one module per subsystem. |
 | `core/proofs/`, `core/specs/` | Rattle proofs and specifications. |
 | `core/BUILD.bazel`, `core/MODULE.bazel` | Optional Bazel build; `scripts/rattle-native.sh` is canonical. |
-| `net/` | Rust `buddy-net` TLS helper (step 3; contract in `net/README.md`). |
+| `net/` | Rust `buddy-net` TLS helper; contract and results in `net/README.md`. |
 | `reference/` | JavaScript implementation, tests, assets and scripts. Unchanged. |
 | `tests/` | Cross-implementation harness plus `tests/rattle-harness/`. |
 | `bench/` | Microbenchmarks and JS-vs-Rattle-vs-net comparison. |
-| `scripts/` | Rattle build/test/prove scripts; net scripts arrive in step 3. |
+| `scripts/` | Rattle build/test/prove scripts and `scripts/net-test.sh`. |
 | `docs/` | Current two-language documents; JS history is in `reference/docs/`. |
 
 ## Commands
@@ -27,10 +27,14 @@ node tests/cli-surface.mjs "$PWD/build/native/buddy"
 node tests/e2e_loop.mjs "$PWD/build/native/buddy"
 node tests/e2e_loop.mjs "$PWD/build/native/buddy" --signals
 npm --prefix reference run test:ci      # JavaScript reference suite
+scripts/net-test.sh                    # buddy-net build + 19 TLS/stream checks
+cd net && cargo build --release --locked
 ```
 
-`scripts/rustc-check.sh` needs a Rust toolchain; `cargo` is not installed in
-this environment, so the mirror is unavailable until step 3 installs rustup.
+Rust 1.100.1 is installed. `scripts/rustc-check.sh --test` passes **115**
+tests after preprocessing Rattle contracts, `#[never_panics]`, `#[targets]`,
+the `Model` impl and the `std::os::linux` shim. The mirror is a type check, not
+a proof.
 
 ## Status
 
@@ -54,7 +58,8 @@ this environment, so the mirror is unavailable until step 3 installs rustup.
 `net/` owns TLS. It binds loopback only, verifies chain and hostname, allows
 only configured gateway hosts and port 443 by default, follows no redirects,
 ignores `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`, and never logs
-headers, bodies or tokens. It streams responses so SSE works.
+headers, bodies or tokens. It streams responses so SSE works. `scripts/net-test.sh`
+passes 19/19; idle/peak RSS measured at about 3.7/4.8 MiB. No DuckAI adapter.
 
 ## Notes
 

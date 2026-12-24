@@ -15,9 +15,10 @@ model gateway
 - `core/` is the agent: ReAct loop, protocol, tools, policy, diff, plan,
   repo map, shell boundary, proofs and specs. It contains no TLS and adds no
   foreign declarations beyond the six in `core/src/os.rt`.
-- `net/` is the Rust helper that owns TLS and streaming. Its contract is in
-  `net/README.md`: loopback only, certificate verification, allowlist from the
-  configuration, no redirects, no system proxy variables, no secret logging.
+- `net/` is the Rust helper that owns TLS and streaming. It is implemented in
+  `net/`; its contract and measurements are in `net/README.md`: loopback only,
+  certificate verification, allowlist from the configuration, no redirects,
+  no system proxy variables, no secret logging.
 - `reference/` is the unchanged JavaScript implementation. It is the test and
   benchmark oracle, not a runtime dependency of the core.
 - `tests/`, `bench/`, `scripts/` hold the cross-implementation harness,
