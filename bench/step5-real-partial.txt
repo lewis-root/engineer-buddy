@@ -1,0 +1,285 @@
+startup: {"original": {"median_ms": 153.15, "p95_ms": 162.425, "failures": 0, "runs": 10}, "rattle": {"median_ms": 0.839, "p95_ms": 1.167, "failures": 0, "runs": 10}}
+real fix-bug original #1: pass=True exit=0 21678ms peak=155548kB tokens=29838
+real fix-bug rattle #1: pass=True exit=0 24376ms peak=6708kB tokens=5894
+real fix-bug rattle #2: pass=True exit=0 6917ms peak=6640kB tokens=5892
+real fix-bug original #2: pass=True exit=0 19480ms peak=159044kB tokens=29635
+real fix-bug original #3: pass=True exit=0 22366ms peak=165716kB tokens=29623
+real fix-bug rattle #3: pass=True exit=0 9777ms peak=6588kB tokens=7598
+real fix-bug rattle #4: pass=True exit=0 8953ms peak=6804kB tokens=5928
+real fix-bug original #4: pass=True exit=0 44777ms peak=161288kB tokens=44922
+real fix-bug original #5: pass=True exit=0 23509ms peak=161260kB tokens=34622
+real fix-bug rattle #5: pass=True exit=1 35956ms peak=6788kB tokens=2822
+real fix-bug rattle #6: pass=False exit=1 33622ms peak=6908kB tokens=0
+real fix-bug original #6: pass=False exit=1 34118ms peak=98988kB tokens=0
+real fix-bug original #7: pass=False exit=1 34095ms peak=99748kB tokens=0
+real fix-bug rattle #7: pass=False exit=1 33666ms peak=6660kB tokens=0
+real fix-bug rattle #8: pass=False exit=1 33865ms peak=6904kB tokens=0
+real fix-bug original #8: pass=False exit=1 34259ms peak=99372kB tokens=0
+real fix-bug original #9: pass=False exit=1 33951ms peak=103580kB tokens=0
+real fix-bug rattle #9: pass=False exit=1 33777ms peak=6816kB tokens=0
+real fix-bug rattle #10: pass=False exit=1 34034ms peak=6804kB tokens=0
+real fix-bug original #10: pass=False exit=1 34190ms peak=98416kB tokens=0
+real add-function original #1: pass=False exit=1 33990ms peak=98824kB tokens=0
+real add-function rattle #1: pass=False exit=1 33817ms peak=6848kB tokens=0
+real add-function rattle #2: pass=False exit=1 33939ms peak=6744kB tokens=0
+
+### step5-probe-nvidia.log
+startup: {"original": {"median_ms": 152.932, "p95_ms": 177.765, "failures": 0, "runs": 10}, "rattle": {"median_ms": 0.858, "p95_ms": 1.075, "failures": 0, "runs": 10}}
+real add-function rattle #1: pass=True exit=0 8451ms peak=6784kB tokens=6004
+# Step 5 benchmark: original vs Rattle
+
+Generated 2026-12-24T11:44:54Z on this machine.
+Model: `nvidia/nemotron-3.5-super-vl:free` via `https://api.kilo.ai/api/openrouter/v1/chat/completions`, one local HTTPS bridge for both sides.
+
+## Method
+
+- Same model, same task prompts, same synthetic seed workspaces, same maxSteps/maxTokens.
+- Real phase: 4 tasks x 10 runs per side. Fake phase: fix-bug x 10 runs per side.
+- Side order alternated each repetition; the bridge serialises upstream calls with a minimum gap and retries 429/5xx.
+- Rattle used buddy-net; its memory is the sum of the buddy tree and the buddy-net tree.
+- Peak RSS is sampled from `/proc` across the whole process tree every 1 ms; child shells are included.
+- Only synthetic code generated below `/tmp` was sent. No private code, keys or environment values were sent.
+
+## Startup (`--version`, 10 runs)
+
+| side | median ms | p95 ms | failures |
+|---|---|---|---|
+| original | 152.932 | 177.765 | 0/10 |
+| rattle | 0.858 | 1.075 | 0/10 |
+
+## Real tasks
+
+| task | side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|---|
+| add-function | rattle | 1/1 | 8451.134 | 8451.134 | 0 | 6784 | 6784 | 6004 | 4 |
+
+### Real totals
+
+| side | passes | failures | median ms | p95 ms | median peak RSS kB | total tokens |
+|---|---|---|---|---|---|---|
+| original | 0/0 | 0 | None | None | None | 0 |
+| rattle | 1/1 | 0 | 8451.134 | 8451.134 | 6784 | 6004 |
+
+## Fake model (fix-bug)
+
+| side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/0 | None | None | 0 | None | None | None | None |
+| rattle | 0/0 | None | None | 0 | None | None | None | None |
+
+## What is worse
+
+- Any row where Rattle's median, p95, peak RSS or token count is higher than the original's is a loss and is left in the table unchanged.
+- Real-model wall time is dominated by the model; the fake phase isolates startup, parsing, tool dispatch and loop overhead.
+- Rattle's tool catalog is smaller than the original's; both were given the same task prompts and the same write/test permissions, but their tool menus are not byte-identical.
+
+
+### step5-probe-nvidia-o.log
+startup: {"original": {"median_ms": 151.878, "p95_ms": 155.48, "failures": 0, "runs": 10}, "rattle": {"median_ms": 0.852, "p95_ms": 1.089, "failures": 0, "runs": 10}}
+real add-function original #1: pass=True exit=0 21203ms peak=154368kB tokens=25063
+# Step 5 benchmark: original vs Rattle
+
+Generated 2026-12-24T11:45:21Z on this machine.
+Model: `nvidia/nemotron-3.5-super-vl:free` via `https://api.kilo.ai/api/openrouter/v1/chat/completions`, one local HTTPS bridge for both sides.
+
+## Method
+
+- Same model, same task prompts, same synthetic seed workspaces, same maxSteps/maxTokens.
+- Real phase: 4 tasks x 10 runs per side. Fake phase: fix-bug x 10 runs per side.
+- Side order alternated each repetition; the bridge serialises upstream calls with a minimum gap and retries 429/5xx.
+- Rattle used buddy-net; its memory is the sum of the buddy tree and the buddy-net tree.
+- Peak RSS is sampled from `/proc` across the whole process tree every 1 ms; child shells are included.
+- Only synthetic code generated below `/tmp` was sent. No private code, keys or environment values were sent.
+
+## Startup (`--version`, 10 runs)
+
+| side | median ms | p95 ms | failures |
+|---|---|---|---|
+| original | 151.878 | 155.48 | 0/10 |
+| rattle | 0.852 | 1.089 | 0/10 |
+
+## Real tasks
+
+| task | side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|---|
+| add-function | original | 1/1 | 21202.548 | 21202.548 | 0 | 154368 | 154368 | 25063 | 6 |
+
+### Real totals
+
+| side | passes | failures | median ms | p95 ms | median peak RSS kB | total tokens |
+|---|---|---|---|---|---|---|
+| original | 1/1 | 0 | 21202.548 | 21202.548 | 154368 | 25063 |
+| rattle | 0/0 | 0 | None | None | None | 0 |
+
+## Fake model (fix-bug)
+
+| side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/0 | None | None | 0 | None | None | None | None |
+| rattle | 0/0 | None | None | 0 | None | None | None | None |
+
+## What is worse
+
+- Any row where Rattle's median, p95, peak RSS or token count is higher than the original's is a loss and is left in the table unchanged.
+- Real-model wall time is dominated by the model; the fake phase isolates startup, parsing, tool dispatch and loop overhead.
+- Rattle's tool catalog is smaller than the original's; both were given the same task prompts and the same write/test permissions, but their tool menus are not byte-identical.
+
+
+### step5-probe-flint.log
+startup: {"original": {"median_ms": 152.192, "p95_ms": 167.237, "failures": 0, "runs": 10}, "rattle": {"median_ms": 0.88, "p95_ms": 1.12, "failures": 0, "runs": 10}}
+real add-function original #1: pass=True exit=0 43237ms peak=126356kB tokens=45999
+real add-function rattle #1: pass=True exit=1 78333ms peak=6916kB tokens=17633
+# Step 5 benchmark: original vs Rattle
+
+Generated 2026-12-24T11:44:35Z on this machine.
+Model: `recursive/flint-v1.1:free` via `https://api.kilo.ai/api/openrouter/v1/chat/completions`, one local HTTPS bridge for both sides.
+
+## Method
+
+- Same model, same task prompts, same synthetic seed workspaces, same maxSteps/maxTokens.
+- Real phase: 4 tasks x 10 runs per side. Fake phase: fix-bug x 10 runs per side.
+- Side order alternated each repetition; the bridge serialises upstream calls with a minimum gap and retries 429/5xx.
+- Rattle used buddy-net; its memory is the sum of the buddy tree and the buddy-net tree.
+- Peak RSS is sampled from `/proc` across the whole process tree every 1 ms; child shells are included.
+- Only synthetic code generated below `/tmp` was sent. No private code, keys or environment values were sent.
+
+## Startup (`--version`, 10 runs)
+
+| side | median ms | p95 ms | failures |
+|---|---|---|---|
+| original | 152.192 | 167.237 | 0/10 |
+| rattle | 0.88 | 1.12 | 0/10 |
+
+## Real tasks
+
+| task | side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|---|
+| add-function | original | 1/1 | 43236.727 | 43236.727 | 0 | 126356 | 126356 | 45999 | 11 |
+| add-function | rattle | 0/1 | 78332.869 | 78332.869 | 1 | 6916 | 6916 | 17633 | 11 |
+
+### Real totals
+
+| side | passes | failures | median ms | p95 ms | median peak RSS kB | total tokens |
+|---|---|---|---|---|---|---|
+| original | 1/1 | 0 | 43236.727 | 43236.727 | 126356 | 45999 |
+| rattle | 0/1 | 1 | 78332.869 | 78332.869 | 6916 | 17633 |
+
+## Fake model (fix-bug)
+
+| side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/0 | None | None | 0 | None | None | None | None |
+| rattle | 0/0 | None | None | 0 | None | None | None | None |
+
+## What is worse
+
+- Any row where Rattle's median, p95, peak RSS or token count is higher than the original's is a loss and is left in the table unchanged.
+- Real-model wall time is dominated by the model; the fake phase isolates startup, parsing, tool dispatch and loop overhead.
+- Rattle's tool catalog is smaller than the original's; both were given the same task prompts and the same write/test permissions, but their tool menus are not byte-identical.
+
+
+### step5-probe-poll.log
+startup: {"original": {"median_ms": 152.375, "p95_ms": 154.778, "failures": 0, "runs": 10}, "rattle": {"median_ms": 0.83, "p95_ms": 1.089, "failures": 0, "runs": 10}}
+real add-function original #1: pass=False exit=1 6113ms peak=122408kB tokens=3848
+real add-function rattle #1: pass=False exit=1 1479ms peak=6828kB tokens=0
+# Step 5 benchmark: original vs Rattle
+
+Generated 2026-12-24T11:42:02Z on this machine.
+Model: `openai` via `https://text.pollinations.ai/openai`, one local HTTPS bridge for both sides.
+
+## Method
+
+- Same model, same task prompts, same synthetic seed workspaces, same maxSteps/maxTokens.
+- Real phase: 4 tasks x 10 runs per side. Fake phase: fix-bug x 10 runs per side.
+- Side order alternated each repetition; the bridge serialises upstream calls with a minimum gap and retries 429/5xx.
+- Rattle used buddy-net; its memory is the sum of the buddy tree and the buddy-net tree.
+- Peak RSS is sampled from `/proc` across the whole process tree every 1 ms; child shells are included.
+- Only synthetic code generated below `/tmp` was sent. No private code, keys or environment values were sent.
+
+## Startup (`--version`, 10 runs)
+
+| side | median ms | p95 ms | failures |
+|---|---|---|---|
+| original | 152.375 | 154.778 | 0/10 |
+| rattle | 0.83 | 1.089 | 0/10 |
+
+## Real tasks
+
+| task | side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|---|
+| add-function | original | 0/1 | 6113.473 | 6113.473 | 1 | 122408 | 122408 | 3848 | 3 |
+| add-function | rattle | 0/1 | 1478.592 | 1478.592 | 1 | 6828 | 6828 | 0 | 1 |
+
+### Real totals
+
+| side | passes | failures | median ms | p95 ms | median peak RSS kB | total tokens |
+|---|---|---|---|---|---|---|
+| original | 0/1 | 1 | 6113.473 | 6113.473 | 122408 | 3848 |
+| rattle | 0/1 | 1 | 1478.592 | 1478.592 | 6828 | 0 |
+
+## Fake model (fix-bug)
+
+| side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/0 | None | None | 0 | None | None | None | None |
+| rattle | 0/0 | None | None | 0 | None | None | None | None |
+
+## What is worse
+
+- Any row where Rattle's median, p95, peak RSS or token count is higher than the original's is a loss and is left in the table unchanged.
+- Real-model wall time is dominated by the model; the fake phase isolates startup, parsing, tool dispatch and loop overhead.
+- Rattle's tool catalog is smaller than the original's; both were given the same task prompts and the same write/test permissions, but their tool menus are not byte-identical.
+
+
+### step5-probe.log
+startup: {"original": {"median_ms": 152.111, "p95_ms": 161.076, "failures": 0, "runs": 10}, "rattle": {"median_ms": 0.934, "p95_ms": 1.062, "failures": 0, "runs": 10}}
+real add-function original #1: pass=False exit=1 43063ms peak=103260kB tokens=0
+real add-function rattle #1: pass=False exit=1 48378ms peak=6764kB tokens=0
+# Step 5 benchmark: original vs Rattle
+
+Generated 2026-12-24T11:38:53Z on this machine.
+Model: `upstage/solar-mini-4-5-free` via Kilo, one local HTTPS bridge for both sides.
+
+## Method
+
+- Same model, same task prompts, same synthetic seed workspaces, same maxSteps/maxTokens.
+- Real phase: 4 tasks x 10 runs per side. Fake phase: fix-bug x 10 runs per side.
+- Side order alternated each repetition; the bridge serialises upstream calls with a minimum gap and retries 429/5xx.
+- Rattle used buddy-net; its memory is the sum of the buddy tree and the buddy-net tree.
+- Peak RSS is sampled from `/proc` across the whole process tree every 1 ms; child shells are included.
+- Only synthetic code generated below `/tmp` was sent. No private code, keys or environment values were sent.
+
+## Startup (`--version`, 10 runs)
+
+| side | median ms | p95 ms | failures |
+|---|---|---|---|
+| original | 152.111 | 161.076 | 0/10 |
+| rattle | 0.934 | 1.062 | 0/10 |
+
+## Real tasks
+
+| task | side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|---|
+| add-function | original | 0/1 | 43063.107 | 43063.107 | 1 | 103260 | 103260 | 0 | 1 |
+| add-function | rattle | 0/1 | 48378.104 | 48378.104 | 1 | 6764 | 6764 | 0 | 1 |
+
+### Real totals
+
+| side | passes | failures | median ms | p95 ms | median peak RSS kB | total tokens |
+|---|---|---|---|---|---|---|
+| original | 0/1 | 1 | 43063.107 | 43063.107 | 103260 | 0 |
+| rattle | 0/1 | 1 | 48378.104 | 48378.104 | 6764 | 0 |
+
+## Fake model (fix-bug)
+
+| side | pass | median ms | p95 ms | failures | peak RSS median kB | peak RSS max kB | tokens median | calls median |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/0 | None | None | 0 | None | None | None | None |
+| rattle | 0/0 | None | None | 0 | None | None | None | None |
+
+## What is worse
+
+- Any row where Rattle's median, p95, peak RSS or token count is higher than the original's is a loss and is left in the table unchanged.
+- Real-model wall time is dominated by the model; the fake phase isolates startup, parsing, tool dispatch and loop overhead.
+- Rattle's tool catalog is smaller than the original's; both were given the same task prompts and the same write/test permissions, but their tool menus are not byte-identical.
+
