@@ -17,10 +17,10 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The original lives either beside this repo (a dev checkout) or inside it as
-// `original/` (the deliverable layout).
+// `reference/` (the deliverable layout).
 const repo = [
   process.env.BUDDY_ORIG,
-  path.resolve(here, '..', 'original'),
+  path.resolve(here, '..', 'reference'),
   path.resolve(here, '..', '..', 'buddy-original'),
 ].filter(Boolean).find((candidate) => fs.existsSync(path.join(candidate, 'src', 'index.js')));
 if (!repo) {

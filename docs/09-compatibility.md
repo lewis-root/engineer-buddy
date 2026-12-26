@@ -1,5 +1,10 @@
 # Feature compatibility report
 
+Revision 2026-12-24: HTTPS now goes through the loopback `buddy-net` helper,
+`doctor` probes the first reachable gateway through it, and Ctrl+C is handled
+by a SIGINT flag checked at step boundaries. Earlier notes that said TLS was
+absent or that Ctrl+C had no hook are obsolete.
+
 Status legend: **Ported** = behaviour preserved and tested; **Partial** = the
 core is present, a documented part is missing; **Not ported** = absent, with a
 reason; **Blocked** = absent because Rattle cannot express it today.
@@ -14,7 +19,7 @@ read from `engineer-buddy --help` and from `src/index.js`.
 | *(none)* | REPL | REPL | Ported |
 | `-p "task"` | headless one-shot | headless one-shot | Ported |
 | `ask "prompt"` | one-off brain query | one-off brain query | Ported |
-| `doctor` | probe every gateway | probe plain-HTTP gateways, list all | Partial — https gateways are listed, not probed (no TLS) |
+| `doctor` | probe every gateway | probe the first reachable gateway, list all | Partial — HTTPS works through `buddy-net` when `net.proxyUrl` is set; not every gateway is probed |
 | `benchmark` | benchmark suite | `bench` (different workloads, same spirit) | Partial — different harness |
 | `models` | model catalogue | — | Not ported |
 | `providers` | provider catalogue | — | Not ported |
@@ -64,7 +69,7 @@ implement, and fails if one of them is missing or exits non-zero.
 | `#note` | project memory | appends to `.buddy/harness/MEMORY.md` | Ported |
 | Step view | rich renderer | per-step line with tool, status, latency, gateway | Partial |
 | Markdown, vim keys, diff view | yes | — | Not ported |
-| Ctrl+C cancel | yes | — | Not ported — the loop has no signal hook |
+| Ctrl+C cancel | yes | SIGINT flag checked at a step boundary | Ported at step boundaries |
 | Approval gate with diff preview | yes | policy verdict; `ask` is surfaced, not prompted | Partial |
 
 ## 3. Agent loop
@@ -80,7 +85,7 @@ implement, and fails if one of them is missing or exits non-zero.
 | Per-tool `maxCalls` | yes | yes (`bash` capped at 12) | Ported |
 | Budget nudges at 2 and 1 | yes | yes | Ported |
 | Forced wrap-up turn | yes | yes | Ported |
-| Cooperative cancel | `AbortSignal` | — | Not ported |
+| Cooperative cancel | `AbortSignal` | SIGINT flag at step boundaries | Partial — no per-request abort |
 | Hooks (`onStep`, `onUsage`, `route`) | yes | `steps` and `ledger` on the result | Partial |
 | Plan → focused turn → verify | `orchestrator.js` | plan model only | Partial |
 | Subagents, personas, batches | `subagents.js` | — | Not ported |
@@ -100,7 +105,7 @@ implement, and fails if one of them is missing or exits non-zero.
 | Attempt telemetry | yes | `attempts` on the router | Ported |
 | SSE streaming | `sse.js` | `sse_data_events` parser only, no streaming loop | Partial |
 | Gateways | kilo, llm7, pollinations, duckai, ollama | kilo, llm7, pollinations, ollama (config-driven) | Partial — duckai's SSE path needs the streaming loop |
-| HTTPS | yes | refused | Blocked — no TLS |
+| HTTPS | yes | yes, through loopback `buddy-net`; direct `https://` in `http.rt` is still refused | Ported via bridge — `net/` owns TLS; core sends HTTP to `net.proxyUrl` |
 | Routing memory, second provider layer | yes | — | Not ported |
 
 ## 5. Tools
@@ -124,7 +129,7 @@ implement, and fails if one of them is missing or exits non-zero.
 | LSP tools (5) | Not ported | needs a JSON-RPC stdio client |
 | `test` | Partial | framework detection (go, pytest, node --test, npm) then the vetted shell; no coverage, no `rerun_failures` |
 | `perf` | Not ported | |
-| `http`, `web_fetch` | Partial | `http.rt` is the client; no tool wrapper, https refused |
+| `http`, `web_fetch` | Partial | `http.rt` is the client; no tool wrapper; direct `https://` is refused, while the brain reaches HTTPS through `buddy-net` |
 | `web_search`, `browser`, `computer` | Not ported | need an API key, a browser driver, a display |
 | `skill` | Ported | loads `.buddy/harness/skills/<name>/SKILL.md` on demand; the catalog (names + descriptions) rides in the system prompt |
 | `task`, `planmode`, `exit_plan` | Not ported | subagents / plan mode |
@@ -225,4 +230,5 @@ answered in [12-rattle-compatibility.md](12-rattle-compatibility.md).
 
 The pattern is consistent: the **deterministic core** is ported and tested; the
 **integrations and the presentation layer** are not. That is a scope decision,
-not a limitation of Rattle, except where the table says *Blocked* (TLS).
+not a limitation of Rattle. HTTPS is no longer a Rattle blocker: it is handled
+by the separate Rust `buddy-net` helper, and the core remains HTTP-only.

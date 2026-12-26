@@ -4,7 +4,7 @@ Three targets, measured separately and never conflated:
 
 | Target | Binary | Compiled by | What a number about it means |
 |---|---|---|---|
-| **A — original** | `original/src/index.js` | Node 24 | the shipped implementation |
+| **A — original** | `reference/src/index.js` | Node 24 | the shipped implementation |
 | **B — mirror** | `build/buddy-rustc` | `rustc -O` | the port's *design*, on Rust's codegen, linker and std |
 | **C — native** | `build/native/buddy` | the Rattle compiler | the port as Rattle actually builds it |
 

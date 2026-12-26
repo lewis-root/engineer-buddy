@@ -3,30 +3,30 @@
 ## 1. Where the tests live
 
 Rattle runs `#[test]` functions from the crate itself; there is no separate test
-directory and no test framework to install. Each module in `rattle/src/` ends
+directory and no test framework to install. Each module in `core/src/` ends
 with a `#[cfg(test)] mod tests` block, so a test sits next to the code it
 constrains and a change that breaks it fails the same build.
 
 ```
-rattle/src/json.rt     6 tests   scalars, structures, garbage, depth, strings, helpers
-rattle/src/protocol.rt 10 tests  direct, prose, fences, trailing commas, quotes, braces, errors, truncation, say
-rattle/src/policy.rt   6 tests   rule parsing, glob, deny-wins, default mode, domains, tool normalisation
-rattle/src/diff.rt     6 tests   metadata, digest, apply, mismatch, generation, big-input fallback
-rattle/src/tokens.rt   5 tests   estimate, OpenAI usage, Ollama usage, absent usage, ledger source
-rattle/src/plan.rt     6 tests   ordering, cycles, unknown deps, duplicates, readiness, JSON round trip
-rattle/src/config.rt   4 tests   defaults, overrides, malformed file, env expansion
-rattle/src/http.rt     8 tests   URL, response, garbage, chunked, truncation, SSE, https refusal
-rattle/src/brain.rt    4 tests   failover, breaker, rate-limit parking, all-failing
-rattle/src/tools.rt   10 tests   path escapes, write/read, replace-all, multi-edit atomicity,
+core/src/json.rt     6 tests   scalars, structures, garbage, depth, strings, helpers
+core/src/protocol.rt 10 tests  direct, prose, fences, trailing commas, quotes, braces, errors, truncation, say
+core/src/policy.rt   6 tests   rule parsing, glob, deny-wins, default mode, domains, tool normalisation
+core/src/diff.rt     6 tests   metadata, digest, apply, mismatch, generation, big-input fallback
+core/src/tokens.rt   5 tests   estimate, OpenAI usage, Ollama usage, absent usage, ledger source
+core/src/plan.rt     6 tests   ordering, cycles, unknown deps, duplicates, readiness, JSON round trip
+core/src/config.rt   4 tests   defaults, overrides, malformed file, env expansion
+core/src/http.rt     8 tests   URL, response, garbage, chunked, truncation, SSE, https refusal
+core/src/brain.rt    4 tests   failover, breaker, rate-limit parking, all-failing
+core/src/tools.rt   10 tests   path escapes, write/read, replace-all, multi-edit atomicity,
                                  runner detection, occurrence counting, denial, unknown tool
-rattle/src/shell.rt    6 tests   allowed shapes, rejects, writer flags, unknown programs, length,
+core/src/shell.rt    6 tests   allowed shapes, rejects, writer flags, unknown programs, length,
                                  normalisation
-rattle/src/spawn.rt    3 tests   exit decoding, refusal before the boundary, a vetted command
-rattle/src/agent.rt    7 tests   finish, say, repair, tool run, per-tool cap, budget wrap-up,
+core/src/spawn.rt    3 tests   exit decoding, refusal before the boundary, a vetted command
+core/src/agent.rt    7 tests   finish, say, repair, tool run, per-tool cap, budget wrap-up,
                                  gateway failure
-rattle/src/repl.rt     4 tests   slash parsing, help, result rendering, missing result
-rattle/src/text.rt     2 tests   ASCII folding, tool-name normalisation
-rattle/src/bench.rt    1 test    the benchmark itself runs
+core/src/repl.rt     4 tests   slash parsing, help, result rendering, missing result
+core/src/text.rt     2 tests   ASCII folding, tool-name normalisation
+core/src/bench.rt    1 test    the benchmark itself runs
                        ────────
                         88 tests
 ```
@@ -58,10 +58,10 @@ The path is the compiler's own, run by hand. `interface`, `codegen-interface`,
 `bodies` and `object` all take `--tests`, which keeps the `#[test]` functions in
 the crate's object instead of discarding them; `test-list` writes one line per
 test, `<id> <name> <expected> [<text>]`, with the id the harness passes back in
-`argv[1]`. The harness is `rattle/harness/plain.rt` (vendored from the compiler,
+`argv[1]`. The harness is `tests/rattle-harness/plain.rt` (vendored from the compiler,
 Apache-2.0), whose `with_tests!(run_requested)` builtin expands to a call of each
 test, compiled as an ordinary program that depends on the test-bearing crate.
-`rattle/harness/run_tests.sh` then runs each test **in a process of its own** and
+`tests/rattle-harness/run_tests.sh` then runs each test **in a process of its own** and
 reads the exit status: 50 passed, 51 returned an error, 52 no such test, 132
 panicked (SIGILL), 133 out of room, 124 timeout.
 
@@ -88,11 +88,11 @@ fork costs about 3.8 ms, which is the same order as the test bodies themselves.
   tests that declare an `io` clause, because those need the log of system calls
   a proved program keeps. Buddy's tests have none, so the suite builds only the
   plain harness. A test with an `io` clause would need that harness added to
-  `rattle/harness/`, and `docs/10-limitations.md` says so.
+  `tests/rattle-harness/`, and `docs/10-limitations.md` says so.
 - **No `ForTests.antt`.** `--tests` reads one when the crate is being *proved*
   (it declares the tests to the logic). This crate is unproved, so the file is
   not consulted and does not exist.
-- **No Bazel.** `rattle/BUILD.bazel` still declares `rattle_test`, and it would
+- **No Bazel.** `core/BUILD.bazel` still declares `rattle_test`, and it would
   run the same tests under Bazel if Bazel were present. It is not present on
   this machine; `scripts/rattle-test.sh` is the reproducible path and the two
   do not disagree about anything except which driver prints the results.

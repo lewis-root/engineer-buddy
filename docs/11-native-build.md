@@ -2,7 +2,7 @@
 
 This document is the record of the toolchain work: what the Rattle compiler is,
 how this machine builds it, what it can and cannot compile, and the exact
-command sequence that turns `rattle/src/*.rt` into a native executable.
+command sequence that turns `core/src/*.rt` into a native executable.
 
 Nothing in this file is a claim about performance. Numbers from the rustc mirror
 are labelled as such in `08-benchmarks.md`.
@@ -102,7 +102,7 @@ Two consequences:
    rattle link --unproved --crate-name buddy --output buddy --image image OBJECTS..
    ```
 
-   `build.sh` does this when `rattle/src/spawn.rt` is in the crate.
+   `build.sh` does this when `core/src/spawn.rt` is in the crate.
 
 ## 3. Building the program
 

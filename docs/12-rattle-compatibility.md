@@ -93,7 +93,7 @@ those five are calls into proved code rather than axioms:
 | `dup2` | `linux::dup2` | two file descriptors |
 | `_exit` | `linux::exit_group` | a status, and it returns `!` |
 
-What is left is six lines in `rattle/src/os.rt`, and no other file declares a
+What is left is six lines in `core/src/os.rt`, and no other file declares a
 foreign function: `fork`, `execve`, `waitpid`, `kill`, `poll`, `signal`. None of
 the first five is among the syscalls `std::os::linux` generates, and `signal`
 cannot be wrapped at all: Rattle has no cast from a function to an integer, so

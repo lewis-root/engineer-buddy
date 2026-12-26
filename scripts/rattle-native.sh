@@ -24,7 +24,7 @@ RATTLE_SRC="${RATTLE_SRC:-/workspace/rattle-src}"
 R="${RATTLE_BIN:-$RATTLE_SRC/rattle/build/stage1/bootstrap}"
 LIB="$RATTLE_SRC/rattle/library"
 OUT="$HERE/build/native"
-SRC="$HERE/rattle/src"
+SRC="$HERE/core/src"
 NAME=buddy
 
 clean=0 libs_only=0

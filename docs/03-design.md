@@ -1,12 +1,12 @@
 # Buddy Code (Rattle) — Design
 
 This document maps the Node implementation (see `01-audit.md`) onto the Rattle
-implementation in `rattle/src/`, records the decisions that differ, and states
+implementation in `core/src/`, records the decisions that differ, and states
 what is verified and what is not.
 
 ## 1. Shape
 
-One crate, one binary. `rattle/src/main.rt` is the crate root and declares the
+One crate, one binary. `core/src/main.rt` is the crate root and declares the
 modules; every module is a plain `.rt` file in the Rust dialect.
 
 | Module | LOC | Replaces (Node) | Role |
