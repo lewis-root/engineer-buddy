@@ -13,6 +13,7 @@ use crate::json::Json;
 use crate::plan::{Plan, Status};
 use crate::shell::ShellConfig;
 use crate::tools::{Dispatcher, Observation};
+use std::io::Write;
 
 pub const VERSION: &str = "0.1.0-rattle";
 
@@ -31,7 +32,7 @@ pub fn banner() -> String {
     out.push_str(RESET);
     out.push_str(" v");
     out.push_str(VERSION);
-    out.push_str(" — verified agent core, keyless brain\n");
+    out.push_str(" — keyless brain; executable unproved\n");
     out.push_str(DIM);
     out.push_str("type a task, /help for commands, Ctrl+D to quit");
     out.push_str(RESET);
@@ -130,7 +131,8 @@ pub fn render_result(result: &RunResult) -> String {
             DIM, step.index, RESET, BOLD, step.tool, RESET, status, DIM, step.latency_ms, step.gateway, RESET
         ));
         if let Some(observation) = &step.observation {
-            out.push_str(&format!("    {}{}{}\n", DIM, first_lines(observation, 3), RESET));
+            let lines = if step.tool == "test" { 20 } else { 3 };
+            out.push_str(&format!("    {}{}{}\n", DIM, first_lines(observation, lines), RESET));
         }
     }
     match &result.result {
@@ -332,6 +334,7 @@ pub fn repl(session: &mut Session) -> i32 {
     println!("{}", banner());
     loop {
         print!("{}", prompt());
+        let _ = std::io::stdout().flush();
         let line = match read_line() {
             Some(line) => line,
             None => {

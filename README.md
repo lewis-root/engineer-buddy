@@ -41,13 +41,14 @@ refused with `error: this step's executable has no verdict, so it needs
 
 ## Screenshots
 
-These are real runs from the current main build. No credentials, private paths,
-or private code are shown. The Rattle binary is `build/native/buddy`; the TLS
-helper is `net/target/release/buddy-net`.
+These are actual Xvfb/xterm window captures, not terminal renderings made from
+saved text. The windows were 80 columns wide with DejaVu Sans Mono at 16-18pt.
+No credentials, private paths, or private code are shown. The Rattle binary is
+`build/native/buddy`; the TLS helper is `net/target/release/buddy-net`.
 
 ### Startup
 
-![Rattle startup and version banner](docs/screenshots/rattle-startup.png)
+![Rattle startup from a real xterm window](docs/screenshots/rattle-startup.png)
 
 ### A live coding task
 
@@ -55,21 +56,34 @@ helper is `net/target/release/buddy-net`.
 
 The task used a live keyless gateway and real tools. The initial failed
 `fs_list` happened because `src/` did not exist yet; it is left in the image
-rather than hidden.
+rather than hidden. The Rattle step display now retains and shows the complete
+test observation, so all four tests and the summary are visible.
 
 ### Benchmark
 
-![Rattle in-process benchmark output](docs/screenshots/rattle-benchmark.png)
+Measured with `build/native/buddy bench 2000` on the same host. Times are
+aggregate for the work performed, not per item.
 
-This is `buddy bench 2000`, not a model-latency benchmark. The JSON is the
-binary's output; `jq` only formats it.
+| Workload | Work performed | Measured | Result |
+|---|---:|---:|---|
+| Protocol parsing | 12,000 frames | 130.5 ms | 12,000 ok; 0 failed |
+| Permission policy | 2,000 checks | 36.1 ms | 2,000 allowed |
+| Diff | 2,000 hunks | 11.8 ms | round-trip |
+| Glob | 2,000 globs | 16.4 ms | 2,000 hits |
+| Edit | 2,000 edits | 651.1 ms | complete |
+| File operations | 300 files / 76,800 bytes | 15.8 ms | complete |
+| Shell | 3 runs | 7.5 ms | complete |
+| Plan | 2,000 plans | 3.7 ms | complete |
+| Token estimate | 186,000 tokens | 0.21 ms | complete |
+
+This is an in-process benchmark, not a model-latency benchmark.
 
 ### Tests
 
 ![Rattle and buddy-net test results](docs/screenshots/rattle-tests.png)
 
-The image shows the Rattle suite, the buddy-net loopback TLS suite, and the
-core → buddy-net → local TLS checks.
+The image shows the complete 129-test Rattle suite output, the buddy-net
+loopback TLS suite, and the core → buddy-net → local TLS checks.
 
 ## What Rattle cannot do yet
 
