@@ -1,8 +1,6 @@
-# Buddy Code (Engineer Buddy)
+# Buddy Code — JavaScript reference
 
-**A keyless, zero-dependency coding agent for your terminal.** It plans, reads, edits, runs tests, searches the web, and verifies its own work — with no API key and no monthly bill. Built by [Lewis](https://github.com/lewiseinstein15-Tech).
-
-![Buddy Code's composer, status panel and keyless brain](docs/screenshots/tui.png)
+**A keyless, zero-dependency coding agent for your terminal.** It plans, reads, edits, runs tests, searches the web, and verifies its own work — with no API key and no monthly bill. Built by [Lewis](https://github.com/lewiseinstein15-Tech). This is the **JavaScript reference** implementation, version **0.78.0**, used as the behavioural oracle for the Rattle port.
 
 Buddy Code is the terminal surface of **Engineer Buddy**: a Claude Code-style agent whose brain is a failover chain of free, keyless model gateways. The engine is plain Node.js — the standard library is the only dependency.
 
@@ -14,7 +12,7 @@ Requires Node.js **>= 20** and `git`. No `npm install`, no account, no key.
 
 ```bash
 git clone https://github.com/lewiseinstein15-Tech/engineer-buddy.git
-cd engineer-buddy
+cd engineer-buddy/reference
 node src/index.js doctor     # prove the keyless brain chain works
 node src/index.js doctor --brain   # local gateway budget, no network
 node src/index.js            # start a session
@@ -27,7 +25,7 @@ Windows is a first-class target: the full suite runs on `windows-latest` on ever
 
 ```powershell
 git clone https://github.com/lewiseinstein15-Tech/engineer-buddy.git
-cd engineer-buddy
+cd engineer-buddy/reference
 node src/index.js doctor
 node src/index.js
 npm link
@@ -50,40 +48,15 @@ Type a task in the composer and press Enter. Buddy plans it with a todo list, ex
 
 The agent is not a chat wrapper. It is a bounded ReAct loop with an approval gate, a checkpoint store, and a test tool that parses real verdicts. A refused or failed step is reported honestly; it is never dressed up as success.
 
-## Proof, not claims
+## Current JavaScript reference tests
 
-Every screenshot below is captured from a real run in this repository. The commands are reproducible.
+![JavaScript reference version 0.78.0 and current test counts](docs/screenshots/js-tests.png)
 
-### A real coding task
+The old screenshots in this directory showed 0.64.1 and were removed. Current
+Rattle and buddy-net screenshots are in the
+[root README](../README.md#screenshots).
 
-![A one-shot build: todo plan, two file writes, six passing tests, final answer](docs/screenshots/build.png)
-
-```bash
-buddy -p "Create src/slug.js with slugify ... add tests ... run the test tool"
-```
-
-The run wrote the implementation, wrote a `node:test` suite, ran it through the `test` tool, and finished with **6/6 passing**. The harness re-ran the suite itself; the files are on disk.
-
-### The contract benchmark
-
-![Buddy benchmark: 7/7 scored dimensions](docs/screenshots/benchmark.png)
-
-```bash
-buddy benchmark
-buddy benchmark --resume   # reuse PASS rows, rerun only the gaps
-```
-
-`7/7` scored dimensions: **research** (fetchable citation), **reason** (plans first and carries a why), **build** (spec implemented and tests green), **recover** (SIGKILL mid-write, checkpoint recovered), **verify** (a false premise caught and corrected), **capabilities** (Buddy drives Buddy over MCP), and **evidence** (artifacts audited on disk). A missing capability is a **SKIP with a reason**, never a fake pass. Free-tier gateways are volatile; when the chain is exhausted, the affected dimension is a SKIP with the gateway error attached.
-
-### The suite
-
-![The full test suite: 1,836 passing, 0 failing](docs/screenshots/tests.png)
-
-```bash
-npm run test:ci
-```
-
-The suite runs on Linux and Windows. The CI variant uses `--test-force-exit` and a 30-minute job timeout so a stray open handle cannot hang a runner.
+The current suite is **1,889 tests: 1,878 pass, 0 fail, 11 environment skips**. Counts in older release notes below are historical.
 
 ## What changed in 0.78.0
 
@@ -99,7 +72,7 @@ This release clears the deferred tails in one batch instead of shipping them one
 - **Optional gist sharing.** `/share gist [title]` uploads the HTML transcript as a secret GitHub gist when `GITHUB_TOKEN` is set; the default `/share` stays local and keyless, and a missing token is a clear message, not a failed turn.
 - **Measured context bar.** `/context` now uses the gateway-reported tokens-per-character ratio once a gateway reports usage, and lists configured gateway windows. It falls back to the honest chars÷4 estimate before that.
 - **Opt-in type gate.** `chat.typeCheckEdits: true` asks the language server about the proposed `fs_write` content and refuses a new severity-1 error before the file changes. It is off by default; no server means no gate.
-- **Tests.** 1,845 total · 1,836 pass · 0 fail · 9 environment skips. No new runtime dependencies.
+- **Tests.** 1,889 total · 1,878 pass · 0 fail · 11 environment skips. No new runtime dependencies.
 
 ## What changed in 0.77.0
 
