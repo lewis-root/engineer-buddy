@@ -366,11 +366,16 @@ pub fn run(
         {
             did_work = true;
         }
+        let shown_observation = if step.tool == "test" {
+            observation_text.clone()
+        } else {
+            clip(&observation_text, 200)
+        };
         steps.push(StepRecord {
             index,
             tool: step.tool.clone(),
             args: step.args.clone(),
-            observation: Some(clip(&observation_text, 200)),
+            observation: Some(shown_observation),
             error: if observation.ok { None } else { Some(observation_text.clone()) },
             model,
             gateway,
